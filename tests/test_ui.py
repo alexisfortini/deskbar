@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFontDatabase, QMouseEvent, QWheelEvent
+from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -801,6 +801,30 @@ class UITests(unittest.TestCase):
             self.assertTrue(self.window.config.onboarding_dismissed)
         finally:
             self.window.preview = True
+
+        # 7. Tab buttons keep DemiBold width across all tabs so labels never clip
+        for idx in range(3):
+            self.window._open_page(idx)
+            self.app.processEvents()
+            for btn in self.window._tab_buttons:
+                f = QFont(btn.font())
+                f.setPixelSize(12)
+                f.setWeight(QFont.Weight.DemiBold)
+                need_w = QFontMetrics(f).horizontalAdvance(btn.text()) + 20
+                self.assertGreaterEqual(btn.width(), need_w, f"{btn.text()} tab width too narrow")
+
+        # 8. Muted app sessions propagate muted styling onto their ClickSlider
+        from deskbar.audio_bt import AppAudioSession
+        self.window._open_page(0)
+        self.window._sync_app_mixer([
+            AppAudioSession("Spotify", "spotify.exe", 75, False, True),
+            AppAudioSession("VS Code", "code.exe", 40, True, False),
+        ])
+        self.window._set_app_mixer_open(True)
+        self.app.processEvents()
+        self.assertFalse(self.window._app_mixer_rows[0][1].muted)
+        self.assertTrue(self.window._app_mixer_rows[1][1].muted)
+        self.window._set_app_mixer_open(False)
 
 
 if __name__ == "__main__":

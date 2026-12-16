@@ -6,7 +6,7 @@ import math
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QConicalGradient, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
+from PySide6.QtGui import QColor, QConicalGradient, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QComboBox, QHBoxLayout, QProgressBar, QPushButton, QSlider, QStyle, QStyleOptionSlider, QWidget
 
 from .theme import ACCENT_PRESETS, animations_enabled, tokens
@@ -576,8 +576,8 @@ class WallpaperTile(QPushButton):
             p.setPen(QPen(rcol, 2.2))
             p.drawPath(ribbon)
         elif self.style_name == "solar_horizon":
-            hy = rect.top() + rect.height() * 0.52
-            sun = QRadialGradient(QPointF(rect.center().x(), hy), rect.height() * 0.48)
+            hy = rect.top() + rect.height() * 0.38
+            sun = QRadialGradient(QPointF(rect.center().x(), hy), rect.height() * 0.42)
             sc1 = QColor(255, 196, 108, 220)
             sc2 = QColor(c3); sc2.setAlpha(185)
             sun.setColorAt(0.0, sc1); sun.setColorAt(0.55, sc2); sun.setColorAt(1.0, QColor(0, 0, 0, 0))
@@ -587,13 +587,13 @@ class WallpaperTile(QPushButton):
             p.setPen(QPen(glow_line, 1.3))
             p.drawLine(QPointF(rect.left(), hy), QPointF(rect.right(), hy))
         elif self.style_name == "cyber_grid":
-            hy = rect.top() + rect.height() * 0.46
+            hy = rect.top() + rect.height() * 0.38
             sky = QLinearGradient(rect.left(), rect.top(), rect.right(), hy)
             sc1 = QColor(c2); sc1.setAlpha(105)
             sc2 = QColor(c1); sc2.setAlpha(110)
             sky.setColorAt(0.0, sc1); sky.setColorAt(1.0, sc2)
             p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), hy - rect.top()), sky)
-            grid_col = QColor(c1); grid_col.setAlpha(125)
+            grid_col = QColor(c1); grid_col.setAlpha(115)
             p.setPen(QPen(grid_col, 0.85))
             p.drawLine(QPointF(rect.left(), hy), QPointF(rect.right(), hy))
             cx = rect.center().x()
@@ -609,14 +609,15 @@ class WallpaperTile(QPushButton):
             bg.setColorAt(0.0, b1); bg.setColorAt(1.0, b2)
             p.fillRect(rect, bg)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            for r_fac, col in ((0.16, c1), (0.28, c2), (0.40, c3)):
+            ring_center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.36)
+            for r_fac, col in ((0.13, c1), (0.23, c2), (0.33, c3)):
                 rc = QColor(col); rc.setAlpha(175)
-                p.setPen(QPen(rc, 1.25))
-                p.drawEllipse(rect.center(), rect.height() * r_fac, rect.height() * r_fac)
+                p.setPen(QPen(rc, 1.2))
+                p.drawEllipse(ring_center, rect.height() * r_fac, rect.height() * r_fac)
 
-        scrim = QLinearGradient(0.0, rect.top() + rect.height() * 0.25, 0.0, rect.bottom())
+        scrim = QLinearGradient(0.0, rect.top() + rect.height() * 0.42, 0.0, rect.bottom())
         scrim.setColorAt(0.0, QColor(0, 0, 0, 0))
-        scrim.setColorAt(1.0, QColor(6, 8, 13, 205))
+        scrim.setColorAt(1.0, QColor(6, 8, 13, 232))
         p.fillRect(rect, scrim)
         if self._hover > 0.01 or self.isDown():
             lift = QColor(255, 255, 255, 28 if self.isDown() else int(round(18 * self._hover)))
@@ -986,6 +987,15 @@ class TabBar(QWidget):
         self._w_spring = SpringValue(0.0, response=0.23, parent=self, epsilon=0.2)
         self._x_spring.value_changed.connect(self._on_x)
         self._w_spring.value_changed.connect(self._on_w)
+        self.sync_widths()
+
+    def sync_widths(self):
+        for btn in self.buttons:
+            font = QFont(btn.font())
+            font.setPixelSize(12)
+            font.setWeight(QFont.Weight.DemiBold)
+            tw = QFontMetrics(font).horizontalAdvance(btn.text())
+            btn.setMinimumWidth(tw + 24)
 
     def _target_geometry(self, index: int) -> tuple[float, float]:
         if not self.buttons:
@@ -1013,6 +1023,7 @@ class TabBar(QWidget):
         self.update()
 
     def set_active_index(self, index: int, animate: bool = True):
+        self.sync_widths()
         index = max(0, min(len(self.buttons) - 1, int(index)))
         self._active_index = index
         tx, tw = self._target_geometry(index)
@@ -1024,6 +1035,7 @@ class TabBar(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.sync_widths()
         self._sync_immediately()
 
     def resizeEvent(self, event):
@@ -1384,6 +1396,7 @@ class ClickSlider(QSlider):
         self.accent = accent
         self.high_contrast = False
         self.compact = bool(compact)
+        self.muted = False
         self._track_dragging = False
         self._hover = 0.0
         self._hover_spring = SpringValue(0.0, response=0.10, parent=self, epsilon=0.01)
@@ -1398,6 +1411,12 @@ class ClickSlider(QSlider):
     def set_icon_name(self, name: str):
         if name != self.icon_name:
             self.icon_name = name
+            self.update()
+
+    def set_muted(self, muted: bool):
+        val = bool(muted)
+        if val != self.muted:
+            self.muted = val
             self.update()
 
     def _value_for_pos(self, pos_x: float) -> int:
@@ -1481,6 +1500,9 @@ class ClickSlider(QSlider):
             if not self.isEnabled():
                 base_fill = QColor(t["muted"])
                 base_fill.setAlpha(135)
+            elif self.muted:
+                base_fill = QColor(t["slider_fill"])
+                base_fill.setAlpha(95 if self.dark else 85)
             elif self.isSliderDown() or self._hover > 0.01:
                 lift_target = QColor("#FFFFFF") if self.dark else QColor("#000000")
                 amt = 0.35 if self.isSliderDown() else (0.22 * self._hover)

@@ -279,7 +279,7 @@ class DeskbarWindow(QMainWindow):
 
     PAGE_NAMES = ("Controls", "Performance", "Settings")
     COMPACT_SIZE = (396, 512)
-    COMPACT_NO_LIGHTING_HEIGHT = 350
+    COMPACT_NO_LIGHTING_HEIGHT = 362
 
     def __init__(
         self,
@@ -574,7 +574,7 @@ class DeskbarWindow(QMainWindow):
 
         self._sync_lighting()
 
-    def _card(self, margins=(11, 7, 11, 7), spacing=5) -> tuple[QFrame, QVBoxLayout]:
+    def _card(self, margins=(12, 8, 12, 8), spacing=6) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()
         card.setProperty("role", "card")
         clay = QVBoxLayout(card)
@@ -590,8 +590,8 @@ class DeskbarWindow(QMainWindow):
         self.controls_main_page = QWidget()
         self.controls_main_page.setObjectName("Page")
         lay = QVBoxLayout(self.controls_main_page)
-        lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(7)
+        lay.setContentsMargins(12, 9, 12, 9)
+        lay.setSpacing(8)
 
         # 1. Display card
         disp_card, disp_lay = self._card()
@@ -605,7 +605,7 @@ class DeskbarWindow(QMainWindow):
             role="pillSegment",
             tip="Switch monitor input (HDMI, DisplayPort, USB-C)",
         )
-        self.btn_display_input.setMinimumHeight(20)
+        self.btn_display_input.setFixedHeight(24)
         self.btn_display_input.setIconSize(QSize(10, 10))
         self.btn_display_input.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.btn_display_input.setAccessibleName("Switch monitor input")
@@ -620,36 +620,43 @@ class DeskbarWindow(QMainWindow):
             tip="Adjust individual monitors",
         )
         apply_tabular_figures(self.brightness_label)
-        self.brightness_label.setMinimumHeight(22)
+        self.brightness_label.setFixedHeight(24)
         self.brightness_label.setEnabled(False)
         disp_head.addWidget(self.brightness_label)
 
         awake_group = QFrame()
         awake_group.setProperty("role", "pillGroup")
+        awake_group.setFixedHeight(24)
         awake_group_lay = QHBoxLayout(awake_group)
-        awake_group_lay.setContentsMargins(2, 1, 2, 1)
-        awake_group_lay.setSpacing(0)
+        awake_group_lay.setContentsMargins(1, 1, 1, 1)
+        awake_group_lay.setSpacing(1)
         self.btn_awake = self._button(
             "Awake",
             self._toggle_awake,
             checkable=True,
-            role="ghost",
+            role="pillAction",
             tip="Keep display and PC awake (right-click or ▾ for timer)",
         )
-        self.btn_awake.setMinimumHeight(22)
+        self.btn_awake.setMinimumHeight(20)
         self.btn_awake.setIconSize(QSize(11, 11))
         self.btn_awake.setAccessibleName("Keep awake")
         self.btn_awake.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.btn_awake.customContextMenuRequested.connect(self._awake_menu)
         awake_group_lay.addWidget(self.btn_awake)
 
+        awake_split = QFrame()
+        awake_split.setProperty("role", "vdivider")
+        awake_split.setFrameShape(QFrame.Shape.VLine)
+        awake_split.setFixedHeight(11)
+        awake_group_lay.addWidget(awake_split)
+
         self.btn_awake_menu = self._button(
             "",
             lambda: self._awake_menu(QPoint(0, self.btn_awake.height())),
-            role="iconGhost",
+            role="pillChevron",
             tip="Keep awake timer options",
         )
-        self.btn_awake_menu.setFixedSize(16, 22)
+        self.btn_awake_menu.setFixedSize(17, 20)
         self.btn_awake_menu.setIconSize(QSize(9, 9))
         self.btn_awake_menu.setAccessibleName("Keep awake timer options")
         awake_group_lay.addWidget(self.btn_awake_menu)
@@ -661,7 +668,7 @@ class DeskbarWindow(QMainWindow):
             role="ghost",
             tip="Turn off connected monitors",
         )
-        self.btn_sleep_screens.setMinimumHeight(22)
+        self.btn_sleep_screens.setFixedHeight(24)
         self.btn_sleep_screens.setIconSize(QSize(11, 11))
         self.btn_sleep_screens.setAccessibleName("Sleep screens")
         disp_head.addWidget(self.btn_sleep_screens)
@@ -688,11 +695,12 @@ class DeskbarWindow(QMainWindow):
 
         self.mic_group = QFrame()
         self.mic_group.setProperty("role", "pillGroup")
+        self.mic_group.setFixedHeight(24)
         mic_group_lay = QHBoxLayout(self.mic_group)
-        mic_group_lay.setContentsMargins(2, 1, 2, 1)
-        mic_group_lay.setSpacing(0)
-        self.btn_mic_mute = self._button("", lambda checked=False: self._toggle_mic_mute(checked), checkable=True, role="dangerIconGhost", tip="Mute microphone")
-        self.btn_mic_mute.setFixedSize(24, 22)
+        mic_group_lay.setContentsMargins(1, 1, 1, 1)
+        mic_group_lay.setSpacing(1)
+        self.btn_mic_mute = self._button("", lambda checked=False: self._toggle_mic_mute(checked), checkable=True, role="dangerPillAction", tip="Mute microphone")
+        self.btn_mic_mute.setFixedSize(24, 20)
         self.btn_mic_mute.setIconSize(QSize(12, 12))
         self.btn_mic_mute.setAccessibleName("Mute microphone")
         self.btn_mic_mute.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -700,13 +708,20 @@ class DeskbarWindow(QMainWindow):
         self.btn_mic_mute.hide()
         mic_group_lay.addWidget(self.btn_mic_mute)
 
+        self.mic_split_divider = QFrame()
+        self.mic_split_divider.setProperty("role", "vdivider")
+        self.mic_split_divider.setFrameShape(QFrame.Shape.VLine)
+        self.mic_split_divider.setFixedHeight(11)
+        self.mic_split_divider.hide()
+        mic_group_lay.addWidget(self.mic_split_divider)
+
         self.btn_mic_menu = self._button(
             "",
             lambda: self._mic_menu(QPoint(0, self.btn_mic_mute.height())),
-            role="iconGhost",
+            role="pillChevron",
             tip="Switch microphone input",
         )
-        self.btn_mic_menu.setFixedSize(16, 22)
+        self.btn_mic_menu.setFixedSize(16, 20)
         self.btn_mic_menu.setIconSize(QSize(9, 9))
         self.btn_mic_menu.setAccessibleName("Switch microphone input")
         self.btn_mic_menu.hide()
@@ -798,7 +813,7 @@ class DeskbarWindow(QMainWindow):
         light_lay.addLayout(light_head)
 
         grid = QGridLayout()
-        grid.setSpacing(5)
+        grid.setSpacing(6)
         self.preset_buttons = []
         self.preset_swatches = []
         for i, preset in enumerate(PRESETS):
@@ -811,7 +826,7 @@ class DeskbarWindow(QMainWindow):
                 tip = f"Apply {preset.name}"
             button = PresetTile(tip=tip, dark=True, accent=self._accent)
             button.clicked.connect(lambda checked=False, n=i: self._preset(n))
-            button.setFixedHeight(31)
+            button.setFixedHeight(32)
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(lambda pos, b=button: self._lighting_color_menu(b, pos))
             inner = QHBoxLayout(button)
@@ -906,7 +921,7 @@ class DeskbarWindow(QMainWindow):
 
         mixer_head = QHBoxLayout()
         mixer_head.setSpacing(8)
-        self.btn_mixer_back = self._button("App volume", lambda: self._set_app_mixer_open(False), role="ghost", tip="Back to Controls")
+        self.btn_mixer_back = self._button("App volume", lambda: self._set_app_mixer_open(False), role="backGhost", tip="Back to Controls")
         self.btn_mixer_back.setMinimumHeight(24)
         self.btn_mixer_back.setIconSize(QSize(12, 12))
         self.btn_mixer_back.setAccessibleName("Back to Controls")
@@ -958,7 +973,7 @@ class DeskbarWindow(QMainWindow):
 
         disp_sub_head = QHBoxLayout()
         disp_sub_head.setSpacing(8)
-        self.btn_displays_back = self._button("Displays", lambda: self._set_controls_subview("main"), role="ghost", tip="Back to Controls")
+        self.btn_displays_back = self._button("Displays", lambda: self._set_controls_subview("main"), role="backGhost", tip="Back to Controls")
         self.btn_displays_back.setMinimumHeight(24)
         self.btn_displays_back.setIconSize(QSize(12, 12))
         self.btn_displays_back.setAccessibleName("Back to Controls")
@@ -1000,10 +1015,10 @@ class DeskbarWindow(QMainWindow):
         self.displays_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
     def _build_performance(self):
-        lay = self._scroll_page(margins=(12, 8, 12, 8), spacing=8)
+        lay = self._scroll_page(margins=(12, 9, 12, 9), spacing=8)
 
         # Compute card (CPU + GPU bento mini-cards + Memory)
-        compute_card, compute_lay = self._card(margins=(11, 8, 11, 8), spacing=7)
+        compute_card, compute_lay = self._card(margins=(12, 8, 12, 8), spacing=6)
         compute_lay.addWidget(label("Compute", "section"))
 
         bento_row = QHBoxLayout()
@@ -1073,20 +1088,20 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(compute_card)
 
         # Storage card
-        storage_card, storage_lay = self._card(margins=(11, 8, 11, 8), spacing=5)
+        storage_card, storage_lay = self._card(margins=(12, 8, 12, 8), spacing=5)
         storage_lay.addWidget(label("Storage", "section"))
         self.drives_container = QWidget()
         self.drives_container.setObjectName("Page")
         self.drives_layout = QVBoxLayout(self.drives_container)
         self.drives_layout.setContentsMargins(0, 0, 0, 0)
-        self.drives_layout.setSpacing(4)
+        self.drives_layout.setSpacing(3)
         self._drive_placeholder_shown = True
         for i in range(2):
             ph = QWidget()
             ph.setObjectName("Page")
-            ph.setFixedHeight(self._row_height(32))
+            ph.setFixedHeight(self._row_height(33))
             pv = QVBoxLayout(ph)
-            pv.setContentsMargins(0, 3, 0, 3)
+            pv.setContentsMargins(6, 3, 6, 3)
             pv.setSpacing(4)
             pv.addWidget(label("Loading drives…" if i == 0 else " ", "muted"))
             bar = SmoothProgressBar(dark=True, accent=self._accent, semantic_mode="storage")
@@ -1103,7 +1118,7 @@ class DeskbarWindow(QMainWindow):
         self.sync_divider.setFixedHeight(0)
         self.sync_divider.hide()
         lay.addWidget(self.sync_divider)
-        self.sync_section, sync_lay = self._card(margins=(11, 8, 11, 8), spacing=5)
+        self.sync_section, sync_lay = self._card(margins=(12, 8, 12, 8), spacing=5)
         self.sync_section.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.sync_section.customContextMenuRequested.connect(self._sync_section_menu)
         sync_lay.addWidget(label("Sync", "section"))
@@ -1122,7 +1137,7 @@ class DeskbarWindow(QMainWindow):
         lay = self._scroll_page(margins=(12, 6, 12, 6), spacing=5)
 
         # General card
-        gen_card, gen_lay = self._card(margins=(11, 5, 11, 5), spacing=3)
+        gen_card, gen_lay = self._card(margins=(12, 5, 12, 5), spacing=3)
         gen_lay.addWidget(label("General", "section"))
 
         self.btn_startup = ToggleSwitch(accent=self._accent)
@@ -1175,7 +1190,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(gen_card)
 
         # Wallpaper card
-        wall_card, wall_lay = self._card(margins=(11, 5, 11, 6), spacing=4)
+        wall_card, wall_lay = self._card(margins=(12, 5, 12, 5), spacing=4)
         wall_head = QHBoxLayout()
         wall_head.setSpacing(8)
         wall_head.addWidget(label("Wallpaper", "section"))
@@ -1204,7 +1219,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(self.lighting_apps_divider)
 
         # Lighting apps card
-        self.lighting_apps_section, app_lay = self._card(margins=(11, 5, 11, 5), spacing=3)
+        self.lighting_apps_section, app_lay = self._card(margins=(12, 5, 12, 5), spacing=3)
         app_head = QHBoxLayout()
         app_head.setSpacing(8)
         app_head.addWidget(label("Lighting apps", "section"))
@@ -1232,6 +1247,7 @@ class DeskbarWindow(QMainWindow):
         lay.addStretch()
         footer_row = QHBoxLayout()
         footer_row.setContentsMargins(2, 0, 2, 0)
+        footer_row.setSpacing(6)
         self.btn_version = self._button(
             f"Deskbar {__version__}",
             self._check_updates,
@@ -1379,7 +1395,7 @@ class DeskbarWindow(QMainWindow):
         self.onboarding_bar.hide()
 
         ol = QHBoxLayout(self.onboarding_bar)
-        ol.setContentsMargins(10, 6, 8, 6)
+        ol.setContentsMargins(12, 7, 10, 7)
         ol.setSpacing(7)
         self.onboarding_icon = QLabel()
         self.onboarding_icon.setFixedSize(13, 13)
@@ -2166,8 +2182,10 @@ class DeskbarWindow(QMainWindow):
         self.btn_mute.setToolTip(tip)
         if hasattr(self, "slider_volume"):
             self.slider_volume.set_icon_name(glyph)
+            self.slider_volume.set_muted(muted)
         if hasattr(self, "slider_mixer_master"):
             self.slider_mixer_master.set_icon_name(glyph)
+            self.slider_mixer_master.set_muted(muted)
         if hasattr(self, "btn_mixer_master_mute"):
             self.btn_mixer_master_mute.setIcon(icon)
             self.btn_mixer_master_mute.setToolTip(tip)
@@ -2186,6 +2204,8 @@ class DeskbarWindow(QMainWindow):
         if hasattr(self, "btn_mic_menu"):
             show_mic_menu = mic_visible and len(self._input_devices) >= 2
             self.btn_mic_menu.setVisible(show_mic_menu)
+            if hasattr(self, "mic_split_divider"):
+                self.mic_split_divider.setVisible(show_mic_menu)
         if hasattr(self, "audio_input_divider"):
             self.audio_input_divider.hide()
         active_mic = next((d.name for d in self._input_devices if d.is_default), "")
@@ -2234,6 +2254,7 @@ class DeskbarWindow(QMainWindow):
         self.tab_bar.dark = dark
         self.tab_bar.accent = accent_name
         self.tab_bar.high_contrast = hc
+        self.tab_bar.sync_widths()
         self.net_segmented.dark = dark
         self.net_segmented.accent = accent_name
         self.net_segmented.high_contrast = hc
@@ -2869,6 +2890,7 @@ class DeskbarWindow(QMainWindow):
                 slider.setValue(sess.volume)
                 slider.blockSignals(False)
                 val_lbl.setText(f"{sess.volume}%")
+            slider.set_muted(sess.muted)
             mute_btn.blockSignals(True)
             mute_btn.setChecked(sess.muted)
             mute_btn.blockSignals(False)
@@ -2905,6 +2927,10 @@ class DeskbarWindow(QMainWindow):
         btn.setChecked(muted)
         btn.blockSignals(False)
         btn.setIcon(vector_icon("volume_mute" if muted else "volume_low", t["error"] if muted else t["muted"], 12))
+        for (_, sl, _, mb) in self._app_mixer_rows:
+            if mb is btn:
+                sl.set_muted(muted)
+                break
         self._run(
             f"app-mute-{proc}",
             lambda: self.audio_mgr.toggle_app_mute(proc),
@@ -3049,7 +3075,7 @@ class DeskbarWindow(QMainWindow):
                 row_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
                 row_btn.setFlat(True)
                 vbox = QVBoxLayout(row_btn)
-                vbox.setContentsMargins(0, 3, 0, 3)
+                vbox.setContentsMargins(6, 3, 6, 3)
                 vbox.setSpacing(4)
                 top = QHBoxLayout()
                 top.setSpacing(8)
@@ -3070,7 +3096,7 @@ class DeskbarWindow(QMainWindow):
                 bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 vbox.addLayout(top)
                 vbox.addWidget(bar)
-                row_btn.setFixedHeight(self._row_height(32))
+                row_btn.setFixedHeight(self._row_height(33))
                 row_btn.clicked.connect(
                     lambda checked=False, btn=row_btn: self._open_drive(btn.property("driveLetter") or "")
                 )
@@ -3174,10 +3200,11 @@ class DeskbarWindow(QMainWindow):
                 if job_busy or is_running:
                     run_btn.setEnabled(False)
                 self._sync_task_buttons[task.name] = run_btn
-                rlay.addWidget(run_btn)
+                rlay.addWidget(run_btn, 0, Qt.AlignmentFlag.AlignVCenter)
                 self.sync_tasks_layout.addWidget(row)
 
             if snap.cloud_apps:
+                self.cloud_sync_label.setContentsMargins(0, 2, 0, 0)
                 self.cloud_sync_label.setText("Cloud · " + " · ".join(snap.cloud_apps))
                 self.cloud_sync_label.show()
             else:
@@ -3955,7 +3982,7 @@ class DeskbarWindow(QMainWindow):
             icon_lbl.setPixmap(vector_icon(icon_name, t["muted"], 13).pixmap(13, 13))
             inputs = tuple(getattr(mon, "inputs", ()) or ())
             fm = name_lbl.fontMetrics()
-            max_name_w = 120 if 2 <= len(inputs) <= 4 else (180 if len(inputs) > 4 else 240)
+            max_name_w = 135 if 2 <= len(inputs) <= 4 else (180 if len(inputs) > 4 else 240)
             name_lbl.setText(fm.elidedText(mon.name, Qt.TextElideMode.ElideRight, max_name_w))
             name_lbl.setToolTip(mon.name)
             slider.setProperty("monitorId", mon.id)

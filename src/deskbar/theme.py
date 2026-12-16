@@ -419,9 +419,9 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
             border: none;
             border-radius: 7px;
-            padding: 4px 10px;
+            padding: 3px 10px;
             font-size: 12px;
-            font-weight: 500;
+            font-weight: 600;
             letter-spacing: -0.1px;
             color: {t['muted']};
         }}
@@ -443,9 +443,9 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: {t['pill_bg']};
             border: 1px solid {t['pill_border']};
             border-radius: 6px;
-            padding: 1px 6px;
+            padding: 2px 8px;
             font-size: 11px;
-            font-weight: 500;
+            font-weight: 600;
             color: {t['muted']};
         }}
         QPushButton[role="pillSegment"]:hover {{
@@ -493,10 +493,10 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: {t['subtle']};
             border: 1px solid {t['border']};
             border-radius: 6px;
-            padding: 2px 8px;
+            padding: 3px 9px;
             font-size: 11px;
             font-weight: 500;
-            letter-spacing: 0.3px;
+            letter-spacing: 0.05px;
             color: {t['muted']};
         }}
         QPushButton[role="hotkeyPill"]:hover {{
@@ -517,7 +517,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             border-radius: 6px;
             padding: 4px 8px;
             font-size: 12px;
-            font-weight: 500;
+            font-weight: 600;
             color: {t['muted']};
         }}
         QPushButton[role="netSegment"]:hover {{
@@ -614,6 +614,66 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QPushButton[role="iconGhost"]:disabled, QPushButton[role="dangerIconGhost"]:disabled {{
             color: {t['muted']};
             background: transparent;
+        }}
+        QPushButton[role="pillAction"], QPushButton[role="dangerPillAction"] {{
+            background: transparent;
+            border: none;
+            border-radius: 5px;
+            padding: 2px 5px 2px 6px;
+            font-size: 12px;
+            font-weight: 500;
+            color: {t['muted']};
+        }}
+        QPushButton[role="dangerPillAction"] {{
+            padding: 2px 5px;
+        }}
+        QPushButton[role="pillAction"]:hover, QPushButton[role="dangerPillAction"]:hover {{
+            background: {t['hover']};
+            color: {t['text']};
+        }}
+        QPushButton[role="pillAction"]:pressed, QPushButton[role="dangerPillAction"]:pressed {{
+            background: {t['pressed']};
+            color: {t['text']};
+        }}
+        QPushButton[role="pillAction"]:checked {{
+            background: {t['accent_soft']};
+            color: {t['accent']};
+        }}
+        QPushButton[role="dangerPillAction"]:checked {{
+            background: {t['error_soft']};
+            color: {t['error']};
+        }}
+        QPushButton[role="pillChevron"] {{
+            background: transparent;
+            border: none;
+            border-radius: 5px;
+            padding: 0px;
+            color: {t['muted']};
+        }}
+        QPushButton[role="pillChevron"]:hover {{
+            background: {t['hover']};
+            color: {t['text']};
+        }}
+        QPushButton[role="pillChevron"]:pressed {{
+            background: {t['pressed']};
+            color: {t['text']};
+        }}
+        QPushButton[role="backGhost"] {{
+            background: transparent;
+            border: none;
+            border-radius: 6px;
+            padding: 2px 6px 2px 2px;
+            font-size: 12px;
+            font-weight: 500;
+            color: {t['muted']};
+        }}
+        QPushButton[role="backGhost"]:hover {{
+            background: {t['subtle']};
+            color: {t['text']};
+        }}
+        QPushButton[role="backGhost"]:pressed {{
+            background: {t['pressed']};
+            color: {t['text']};
         }}
         QPushButton[role="valueBtn"] {{
             background: transparent;
@@ -715,7 +775,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QComboBox {{
             background: {t['subtle']};
-            border: 1px solid transparent;
+            border: 1px solid {t['border']};
             border-radius: 7px;
             padding: 5px 26px 5px 10px;
             min-height: 18px;
@@ -724,6 +784,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QComboBox:hover {{
             background: {t['hover']};
+            border-color: {t['border_elevated']};
         }}
         QComboBox:on {{
             background: {t['pressed']};
