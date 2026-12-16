@@ -82,11 +82,17 @@ ACCENT_PRESETS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 LIGHT_TOKENS = {
-    "bg": "#FAFAFB",
-    "subtle": "#F1F2F5",
-    "hover": "#E7E9EE",
-    "pressed": "#DCE0E8",
+    "bg": "#F2F4F7",
+    "card": "#FFFFFF",
+    "card_border": "rgba(17, 24, 39, 0.08)",
+    "card_border_top": "rgba(17, 24, 39, 0.06)",
+    "subtle": "#EEF0F4",
+    "hover": "#E4E7EE",
+    "pressed": "#D8DCE6",
     "elevated": "#FFFFFF",
+    "bento": "#F6F7FA",
+    "pill_bg": "rgba(17, 24, 39, 0.045)",
+    "pill_border": "rgba(17, 24, 39, 0.09)",
     "border": "rgba(17, 24, 39, 0.09)",
     "border_top": "rgba(255, 255, 255, 0.90)",
     "border_hairline": "#E2E4EA",
@@ -97,7 +103,7 @@ LIGHT_TOKENS = {
     "text": "#111827",
     "muted": "#4B5563",
     "groove": "#E5E7EB",
-    "slider_fill": "#1F2937",
+    "slider_fill": "#111827",
     "handle_border": "#9CA3AF",
     "handle_fill": "#FFFFFF",
     "meter_fill": "#374151",
@@ -114,28 +120,34 @@ LIGHT_TOKENS = {
 }
 
 DARK_TOKENS = {
-    "bg": "#090A0E",
-    "subtle": "#12141A",
-    "hover": "#191C24",
-    "pressed": "#212530",
-    "elevated": "#171A23",
+    "bg": "#0B0D12",
+    "card": "#13161E",
+    "card_border": "rgba(255, 255, 255, 0.065)",
+    "card_border_top": "rgba(255, 255, 255, 0.11)",
+    "subtle": "#181C26",
+    "hover": "#202532",
+    "pressed": "#282E3D",
+    "elevated": "#191D28",
+    "bento": "#181C26",
+    "pill_bg": "rgba(255, 255, 255, 0.05)",
+    "pill_border": "rgba(255, 255, 255, 0.08)",
     "border": "rgba(255, 255, 255, 0.08)",
     "border_top": "rgba(255, 255, 255, 0.13)",
     "border_hairline": "#20242E",
     "border_elevated": "rgba(255, 255, 255, 0.15)",
     "scrim": "rgba(0, 0, 0, 0.44)",
-    "toast_bg": "#171A23",
+    "toast_bg": "#191D28",
     "toast_border": "rgba(255, 255, 255, 0.14)",
     "text": "#F4F5F7",
     "muted": "#9CA3AF",
-    "groove": "#1E2028",
-    "slider_fill": "#E5E7EB",
+    "groove": "#1E222D",
+    "slider_fill": "#EAECEF",
     "handle_border": "#D1D5DB",
     "handle_fill": "#FFFFFF",
-    "meter_fill": "#D1D5DB",
+    "meter_fill": "#CBD5E1",
     "sparkline": "#9CA3AF",
     "track_off": "#262933",
-    "segment_active": "#1D212C",
+    "segment_active": "#222736",
     "ok": "#22C55E",
     "warn": "#F59E0B",
     "error": "#F87171",
@@ -156,12 +168,18 @@ def tokens(dark: bool = False, accent: str = "blue", high_contrast: bool = False
             base.update(
                 {
                     "bg": "#000000",
+                    "card": "#0B0B0B",
+                    "bento": "#111111",
+                    "pill_bg": "#111111",
                     "subtle": "#111111",
                     "hover": "#1F1F1F",
                     "pressed": "#2A2A2A",
                     "elevated": "#0A0A0A",
                     "toast_bg": "#0A0A0A",
                     "border": "#FFFFFF",
+                    "card_border": "#FFFFFF",
+                    "card_border_top": "#FFFFFF",
+                    "pill_border": "#FFFFFF",
                     "border_top": "#FFFFFF",
                     "border_hairline": "#FFFFFF",
                     "border_elevated": "#FFFFFF",
@@ -173,12 +191,18 @@ def tokens(dark: bool = False, accent: str = "blue", high_contrast: bool = False
             base.update(
                 {
                     "bg": "#FFFFFF",
+                    "card": "#FFFFFF",
+                    "bento": "#F3F4F6",
+                    "pill_bg": "#F3F4F6",
                     "subtle": "#F3F4F6",
                     "hover": "#E5E7EB",
                     "pressed": "#D1D5DB",
                     "elevated": "#FFFFFF",
                     "toast_bg": "#FFFFFF",
                     "border": "#000000",
+                    "card_border": "#000000",
+                    "card_border_top": "#000000",
+                    "pill_border": "#000000",
                     "border_top": "#000000",
                     "border_hairline": "#000000",
                     "border_elevated": "#000000",
@@ -310,10 +334,26 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             font-size: 12px;
             color: {t['error']};
         }}
-        QFrame#ToastBar {{
-            background: {t['toast_bg']};
-            border: 1px solid {t['toast_border']};
+        QFrame#ToastBar, QFrame#OnboardingBar {{
+            background: {t['elevated']};
+            border: 1px solid {t['border_elevated']};
+            border-radius: 9px;
+        }}
+        QFrame[role="card"] {{
+            background: {t['card']};
+            border: 1px solid {t['card_border']};
+            border-top: 1px solid {t['card_border_top']};
+            border-radius: 10px;
+        }}
+        QFrame[role="bentoTile"] {{
+            background: {t['bento']};
+            border: 1px solid {t['border']};
             border-radius: 8px;
+        }}
+        QFrame[role="pillGroup"] {{
+            background: {t['pill_bg']};
+            border: 1px solid {t['pill_border']};
+            border-radius: 7px;
         }}
         QFrame[role="divider"] {{
             background: {t['border']};
@@ -378,10 +418,9 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QPushButton[role="tab"] {{
             background: transparent;
             border: none;
-            border-bottom: 2px solid transparent;
-            border-radius: 0px;
-            padding: 10px 4px 8px 4px;
-            font-size: 13px;
+            border-radius: 7px;
+            padding: 4px 10px;
+            font-size: 12px;
             font-weight: 500;
             letter-spacing: -0.1px;
             color: {t['muted']};
@@ -397,8 +436,26 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QPushButton[role="tab"]:checked {{
             background: transparent;
             border: none;
-            border-bottom: 2px solid transparent;
             color: {t['text']};
+            font-weight: 600;
+        }}
+        QPushButton[role="pillSegment"] {{
+            background: {t['pill_bg']};
+            border: 1px solid {t['pill_border']};
+            border-radius: 6px;
+            padding: 1px 6px;
+            font-size: 11px;
+            font-weight: 500;
+            color: {t['muted']};
+        }}
+        QPushButton[role="pillSegment"]:hover {{
+            background: {t['hover']};
+            color: {t['text']};
+        }}
+        QPushButton[role="pillSegment"]:checked {{
+            background: {t['accent_soft']};
+            border-color: {t['accent_border']};
+            color: {t['accent']};
             font-weight: 600;
         }}
         QPushButton[role="driveRow"] {{

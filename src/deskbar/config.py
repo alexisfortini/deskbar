@@ -141,6 +141,7 @@ class AppConfig:
     network_preference: str = "Automatic"
     update_repo: str = ""
     hidden_sync_tasks: List[str] = field(default_factory=list)
+    onboarding_dismissed: bool = False
     last_error: str = field(default="", init=False, repr=False)
     _preserve_invalid_file: bool = field(default=False, init=False, repr=False)
 
@@ -172,6 +173,7 @@ class AppConfig:
                 "network_preference": self.network_preference,
                 "update_repo": self.update_repo,
                 "hidden_sync_tasks": list(self.hidden_sync_tasks),
+                "onboarding_dismissed": bool(self.onboarding_dismissed),
                 "profiles": [asdict(p) for p in self.profiles],
             }
             CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +269,7 @@ class AppConfig:
                     network_preference=network_preference,
                     update_repo=raw_repo[:120],
                     hidden_sync_tasks=hidden_sync_tasks,
+                    onboarding_dismissed=_boolean(raw.get("onboarding_dismissed"), True),
                 )
             except (OSError, ValueError, TypeError) as exc:
                 cfg = cls()

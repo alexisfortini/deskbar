@@ -165,6 +165,7 @@ class AppAudioSession:
     volume: int
     muted: bool
     active: bool = True
+    exe_path: str = ""
 
 
 _FRIENDLY_APP_NAMES = {
@@ -546,6 +547,10 @@ class AudioBluetoothManager:
                 if not key:
                     continue
                 try:
+                    exe_path = str(proc.exe() or "")
+                except Exception:
+                    exe_path = ""
+                try:
                     vol_pct = max(0, min(100, int(round(simple.GetMasterVolume() * 100.0))))
                     muted = bool(simple.GetMute())
                     active = int(getattr(session, "State", 0) or 0) == 1
@@ -559,11 +564,14 @@ class AudioBluetoothManager:
                         "vols": [vol_pct],
                         "muted": [muted],
                         "active": active,
+                        "exe_path": exe_path,
                     }
                 else:
                     entry["vols"].append(vol_pct)
                     entry["muted"].append(muted)
                     entry["active"] = entry["active"] or active
+                    if not entry["exe_path"] and exe_path:
+                        entry["exe_path"] = exe_path
         except Exception:
             return []
 
@@ -574,6 +582,7 @@ class AudioBluetoothManager:
                 volume=int(round(sum(e["vols"]) / len(e["vols"]))),
                 muted=all(e["muted"]),
                 active=bool(e["active"]),
+                exe_path=e["exe_path"],
             )
             for e in grouped.values()
         ]

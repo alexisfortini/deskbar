@@ -157,8 +157,14 @@ class ConfigTests(unittest.TestCase):
         cfg = AppConfig.load()
         self.assertEqual(cfg.active_profile_index, 0)
         self.assertEqual(len(cfg.profiles), len(PRESETS))
+        self.assertFalse(cfg.onboarding_dismissed)
         for actual, preset in zip(cfg.profiles, PRESETS):
             self.assertTrue(matches_preset(actual, preset))
+
+        # Existing saved settings missing onboarding_dismissed treat it as already dismissed.
+        self.path.write_text(json.dumps({"rgb_enabled": True}), encoding="utf-8")
+        migrated = AppConfig.load()
+        self.assertTrue(migrated.onboarding_dismissed)
         self.path.write_text(json.dumps({"update_repo": "not valid repo"}))
         self.assertEqual(AppConfig.load().update_repo, "")
 

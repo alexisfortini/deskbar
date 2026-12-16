@@ -2,12 +2,11 @@
 
 A calm, monochrome-first Windows 11 flyout utility designed for speed, legibility, and zero visual clutter.
 
-## Visual Principles
+## Principles
 
-1. **Monochrome base, single deliberate accent.** Sliders, progress fills, and network telemetry stay neutral gray/silver so your eyes land only on active tabs, selected states, and primary toggles.
-2. **One job per control group.** Related actions sit inside hairline-separated groups with generous whitespace rather than borders around every row.
-3. **Opaque, sharp rendering.** Uses native Windows 11 rounded corners (`DWMWCP_ROUND`) and an opaque surface so ClearType text stays crisp at every DPI, paired with elevated overlay surfaces, scrims, top catchlight borders, and Windows High Contrast adaptation.
-4. **Adaptive by hardware and state.** Missing capabilities (disconnected Bluetooth, laptops without DDC/CI, PCs without RGB hardware, uninstalled vendor utilities) step aside automatically.
+1. **Layered obsidian depth without blur.** Opaque surfaces (`#0B0D12` dark / `#F2F4F7` light) paired with elevated section cards (`#13161E` / `#FFFFFF`) and `1px` top catchlight borders preserve crisp Windows ClearType rendering while creating unmistakable visual hierarchy.
+2. **Monochrome base, deliberate accent.** Capsule sliders, bento telemetry bars, and sparklines stay neutral so accent color lands only on active states, key toggles, and semantic alerts (`75%` amber / `90%` coral).
+3. **Adaptive by hardware and state.** Missing capabilities (disconnected Bluetooth, laptops without DDC/CI, PCs without RGB hardware, uninstalled vendor utilities) step aside automatically.
 
 ## Tokens
 
@@ -15,12 +14,13 @@ A calm, monochrome-first Windows 11 flyout utility designed for speed, legibilit
 
 | Token | Dark (Default) | Light | Role |
 | --- | --- | --- | --- |
-| Background canvas | `#090A0E` | `#FAFAFB` | Primary flyout surface |
-| Subtle fill | `#12141A` | `#F1F2F5` | Inputs, preset tiles, segmented track |
-| Hover fill | `#191C24` | `#E7E9EE` | Interactive hover surface |
-| Pressed fill | `#212530` | `#DCE0E8` | Instant pointer-down surface |
-| Elevated surface | `#171A23` | `#FFFFFF` | Command palette, menus, toasts |
-| Hairline border | `rgba(255,255,255,0.08)` | `rgba(17,24,39,0.09)` | Section dividers and flyout edge |
+| Background canvas | `#0B0D12` | `#F2F4F7` | Primary flyout canvas |
+| Elevated card | `#13161E` | `#FFFFFF` | Section cards with top catchlight |
+| Subtle fill | `#181C26` | `#EEF0F4` | Bento tiles, preset pills, segmented track |
+| Hover fill | `#202532` | `#E4E7EE` | Interactive hover surface |
+| Pressed fill | `#282E3D` | `#D8DCE6` | Instant pointer-down surface |
+| Elevated overlay | `#191D28` | `#FFFFFF` | Command palette, menus, toasts, onboarding |
+| Hairline border | `rgba(255,255,255,0.08)` | `rgba(17,24,39,0.09)` | Card dividers and flyout edge |
 | Primary text | `#F4F5F7` | `#111827` | Headings, active labels, values |
 | Secondary text | `#9CA3AF` | `#4B5563` | Descriptions, metadata, icons |
 

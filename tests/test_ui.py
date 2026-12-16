@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFontDatabase, QMouseEvent
+from PySide6.QtGui import QFontDatabase, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -609,9 +609,9 @@ class UITests(unittest.TestCase):
         # 7. Monitor DDC/CI input switcher UI + command palette + opaque root-parented transitions
         self.assertIs(self.window._page_transition.parentWidget(), self.window.root)
         self.assertIs(self.window._controls_transition.parentWidget(), self.window.root)
-        self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#090a0e")
+        self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#0b0d12")
         self.window._apply_theme(False)
-        self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#fafafb")
+        self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#f2f4f7")
         self.window._apply_theme(True)
         self.window._open_page(0)
         self.app.processEvents()
@@ -747,6 +747,60 @@ class UITests(unittest.TestCase):
             mock_popen.assert_called_once_with([str(fake_exe), "/CLOSEAPPLICATIONS"])
             mock_shutdown.assert_called_once()
             mock_quit.assert_called_once()
+
+    def test_command_center_capsule_sliders_glow_pills_icons_and_onboarding(self):
+        # 1. Header search button opens quick command palette
+        QTest.mouseClick(self.window.btn_header_cmd, Qt.MouseButton.LeftButton)
+        self.assertTrue(self.window.cmd_overlay.isVisible())
+        self.window._close_command_palette()
+
+        # 2. Capsule slider click-jump + wheel +/-5 adjustment + dynamic mute icon
+        sl = self.window.slider_volume
+        sl.setValue(40)
+        we = QWheelEvent(QPointF(50, 10), QPointF(50, 10), QPoint(0, 120), QPoint(0, 120), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        self.app.sendEvent(sl, we)
+        self.assertEqual(sl.value(), 45)
+        self.window.btn_mute.setChecked(True)
+        self.window._refresh_mute_icon()
+        self.assertEqual(sl.icon_name, "volume_mute")
+        self.window.btn_mute.setChecked(False)
+
+        # 3. PresetTile ambient glow reflects active preset
+        engine = self.window.rgb_engine
+        with patch.object(engine, "_check_hardware_and_conflicts"):
+            QTest.mouseClick(self.window.preset_buttons[0], Qt.MouseButton.LeftButton)
+            self.settle()
+        self.window._animate(force=True)
+        self.assertIsNotNone(self.window.preset_buttons[0]._glow_color)
+        self.assertIsNone(self.window.preset_buttons[1]._glow_color)
+
+        # 4. Inline monitor input pills render inside Displays sub-view and switch inputs
+        self.window._open_page(0)
+        self.window._set_controls_subview("displays")
+        self.app.processEvents()
+        first_row_pills_host = self.window._monitor_rows[0][4][0]
+        self.assertTrue(first_row_pills_host.isVisible())
+        pill_buttons = first_row_pills_host.findChildren(QPushButton)
+        self.assertEqual([b.text() for b in pill_buttons], ["DP", "HDMI", "USB-C"])
+        self.assertTrue(pill_buttons[1].isChecked())
+        self.window._set_controls_subview("main")
+
+        # 5. WallpaperTile renders in Settings without error
+        self.window._open_page(2)
+        self.assertEqual(len(self.window.wallpaper_buttons), 4)
+        self.window.wallpaper_buttons[0].grab()
+
+        # 6. First-run onboarding whisper shows when not dismissed and dismisses cleanly
+        self.window.preview = False
+        try:
+            self.window.config.onboarding_dismissed = False
+            self.window._show_onboarding()
+            self.assertTrue(self.window.onboarding_bar.isVisible())
+            QTest.mouseClick(self.window.btn_onboarding_dismiss, Qt.MouseButton.LeftButton)
+            self.assertFalse(self.window.onboarding_bar.isVisible())
+            self.assertTrue(self.window.config.onboarding_dismissed)
+        finally:
+            self.window.preview = True
 
 
 if __name__ == "__main__":

@@ -229,6 +229,22 @@ class ScrollEdgeFade(QWidget):
         p.end()
 
 
+def _token_color(raw: str) -> QColor:
+    text = str(raw or "").strip()
+    if text.lower().startswith("rgba(") and text.endswith(")"):
+        parts = [p.strip() for p in text[5:-1].split(",")]
+        if len(parts) == 4:
+            r, g, b = int(float(parts[0])), int(float(parts[1])), int(float(parts[2]))
+            a_val = float(parts[3])
+            alpha = int(round(a_val * 255.0)) if a_val <= 1.0 else int(round(a_val))
+            return QColor(max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)), max(0, min(255, alpha)))
+    if text.lower().startswith("rgb(") and text.endswith(")"):
+        parts = [p.strip() for p in text[4:-1].split(",")]
+        if len(parts) == 3:
+            return QColor(int(float(parts[0])), int(float(parts[1])), int(float(parts[2])))
+    return QColor(text)
+
+
 def _lerp_color(off: QColor, on: QColor, t: float) -> QColor:
     u = max(0.0, min(1.0, float(t)))
     return QColor(
@@ -238,35 +254,56 @@ def _lerp_color(off: QColor, on: QColor, t: float) -> QColor:
     )
 
 
-def vector_icon(name: str, color: str, size: int = 14) -> QIcon:
-    """Render a crisp 2x HiDPI vector glyph cleanly aligned to pixel boundaries."""
-    dpr = 2
-    px = max(8, int(size))
-    pix = QPixmap(px * dpr, px * dpr)
-    pix.setDevicePixelRatio(dpr)
-    pix.fill(Qt.GlobalColor.transparent)
-
-    p = QPainter(pix)
+def _draw_vector_glyph(p: QPainter, name: str, color: QColor, bounds: QRectF) -> None:
+    """Draw a crisp scalable line/fill glyph inside bounds without allocating a pixmap."""
+    p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen_color = QColor(color)
-    pen = QPen(pen_color, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    pen = QPen(color, max(1.15, bounds.width() * 0.105), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
     p.setBrush(Qt.BrushStyle.NoBrush)
+    p.translate(bounds.topLeft())
+    s = min(bounds.width(), bounds.height())
 
-    s = float(px)
     if name == "minimize":
         p.drawLine(QPointF(s * 0.22, s * 0.52), QPointF(s * 0.78, s * 0.52))
     elif name == "close":
         m = s * 0.26
         p.drawLine(QPointF(m, m), QPointF(s - m, s - m))
         p.drawLine(QPointF(s - m, m), QPointF(m, s - m))
+    elif name == "search":
+        p.drawEllipse(QPointF(s * 0.43, s * 0.43), s * 0.24, s * 0.24)
+        p.drawLine(QPointF(s * 0.61, s * 0.61), QPointF(s * 0.82, s * 0.82))
+    elif name == "display":
+        p.drawRoundedRect(QRectF(s * 0.14, s * 0.18, s * 0.72, s * 0.50), s * 0.10, s * 0.10)
+        p.drawLine(QPointF(s * 0.50, s * 0.68), QPointF(s * 0.50, s * 0.82))
+        p.drawLine(QPointF(s * 0.32, s * 0.82), QPointF(s * 0.68, s * 0.82))
+    elif name == "laptop":
+        p.drawRoundedRect(QRectF(s * 0.20, s * 0.22, s * 0.60, s * 0.44), s * 0.08, s * 0.08)
+        p.drawLine(QPointF(s * 0.12, s * 0.75), QPointF(s * 0.88, s * 0.75))
+    elif name == "sparkles":
+        star = QPainterPath()
+        cx, cy = s * 0.46, s * 0.52
+        r_out, r_in = s * 0.32, s * 0.10
+        for i in range(8):
+            ang = math.radians(i * 45 - 90)
+            rad = r_out if i % 2 == 0 else r_in
+            pt = QPointF(cx + math.cos(ang) * rad, cy + math.sin(ang) * rad)
+            if i == 0:
+                star.moveTo(pt)
+            else:
+                star.lineTo(pt)
+        star.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        p.drawPath(star)
+        p.drawEllipse(QPointF(s * 0.80, s * 0.24), s * 0.065, s * 0.065)
     elif name == "sleep":
         outer = QPainterPath()
         outer.addEllipse(QRectF(s * 0.18, s * 0.16, s * 0.66, s * 0.66))
         cut = QPainterPath()
         cut.addEllipse(QRectF(s * 0.36, s * 0.12, s * 0.58, s * 0.58))
         path = outer.subtracted(cut)
-        p.setPen(QPen(pen_color, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setPen(QPen(color, max(1.1, bounds.width() * 0.095), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         p.drawPath(path)
     elif name == "awake":
         cup = QPainterPath()
@@ -290,7 +327,7 @@ def vector_icon(name: str, color: str, size: int = 14) -> QIcon:
         cone.lineTo(s * 0.32, s * 0.62)
         cone.lineTo(s * 0.16, s * 0.62)
         cone.closeSubpath()
-        p.setBrush(pen_color)
+        p.setBrush(color)
         p.drawPath(cone)
         p.setBrush(Qt.BrushStyle.NoBrush)
         if name == "volume_mute":
@@ -301,7 +338,6 @@ def vector_icon(name: str, color: str, size: int = 14) -> QIcon:
             if name == "volume_high":
                 p.drawArc(QRectF(s * 0.52, s * 0.22, s * 0.36, s * 0.56), -55 * 16, 110 * 16)
     elif name in ("mic", "mic_mute"):
-        # Minimal capsule + stand arc
         p.drawRoundedRect(QRectF(s * 0.38, s * 0.16, s * 0.24, s * 0.42), s * 0.12, s * 0.12)
         p.drawArc(QRectF(s * 0.26, s * 0.32, s * 0.48, s * 0.40), 0, -180 * 16)
         p.drawLine(QPointF(s * 0.50, s * 0.72), QPointF(s * 0.50, s * 0.86))
@@ -319,14 +355,13 @@ def vector_icon(name: str, color: str, size: int = 14) -> QIcon:
                 QPointF(cx + math.cos(rad) * s * 0.41, cy + math.sin(rad) * s * 0.41),
             )
     elif name in ("theme_light", "theme_dark"):
-        # Split contrast circle (flips left/right half) distinct from brightness sun
         rect = QRectF(s * 0.18, s * 0.18, s * 0.64, s * 0.64)
         p.drawEllipse(rect)
         half = QPainterPath()
         half.moveTo(s * 0.50, s * 0.18)
         half.arcTo(rect, 90, -180 if name == "theme_light" else 180)
         half.closeSubpath()
-        p.setBrush(pen_color)
+        p.setBrush(color)
         p.drawPath(half)
     elif name == "chevron_down":
         p.drawLine(QPointF(s * 0.25, s * 0.38), QPointF(s * 0.50, s * 0.63))
@@ -347,10 +382,22 @@ def vector_icon(name: str, color: str, size: int = 14) -> QIcon:
     elif name == "palette":
         p.drawEllipse(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68))
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(pen_color)
+        p.setBrush(color)
         for dx, dy in ((0.50, 0.35), (0.36, 0.58), (0.64, 0.58)):
             p.drawEllipse(QPointF(s * dx, s * dy), s * 0.065, s * 0.065)
+    p.restore()
 
+
+def vector_icon(name: str, color: str, size: int = 14) -> QIcon:
+    """Render a crisp 2x HiDPI vector glyph cleanly aligned to pixel boundaries."""
+    dpr = 2
+    px = max(8, int(size))
+    pix = QPixmap(px * dpr, px * dpr)
+    pix.setDevicePixelRatio(dpr)
+    pix.fill(Qt.GlobalColor.transparent)
+
+    p = QPainter(pix)
+    _draw_vector_glyph(p, name, QColor(color), QRectF(0.0, 0.0, float(px), float(px)))
     p.end()
     return QIcon(pix)
 
@@ -381,6 +428,212 @@ class GradientPreview(QWidget):
         p.setBrush(gradient)
         radius = min(rect.height() / 2.0, 6.0)
         p.drawRoundedRect(rect, radius, radius)
+        p.end()
+
+
+class PresetTile(QPushButton):
+    """Luminous lighting preset pill with soft hover elevation and ambient live-color glow."""
+
+    def __init__(self, tip: str = "", parent=None, dark: bool = True, accent: str = "blue"):
+        super().__init__("", parent)
+        self.dark = dark
+        self.accent = accent
+        self.high_contrast = False
+        self._glow_color: QColor | None = None
+        self._hover = 0.0
+        self._hover_spring = SpringValue(0.0, response=0.12, parent=self, epsilon=0.01)
+        self._hover_spring.value_changed.connect(self._on_hover)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        if tip:
+            self.setToolTip(tip)
+            self.setAccessibleName(tip)
+
+    def _on_hover(self, value: float):
+        self._hover = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def set_glow_color(self, rgb: tuple[int, int, int] | None):
+        target = QColor(*rgb) if rgb is not None else None
+        if target != self._glow_color:
+            self._glow_color = target
+            self.update()
+
+    def enterEvent(self, event):
+        self._hover_spring.set_target(1.0, animate=self.isVisible())
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_spring.set_target(0.0, animate=self.isVisible())
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        t = tokens(self.dark, self.accent, high_contrast=self.high_contrast)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        checked = self.isChecked()
+        down = self.isDown()
+
+        base = QColor(t["pressed"]) if down else _lerp_color(QColor(t["subtle"]), QColor(t["hover"]), self._hover)
+        if checked:
+            base = QColor(t["elevated"]) if self.dark else QColor(t["card"])
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(base)
+        p.drawRoundedRect(rect, 8.0, 8.0)
+
+        glow = self._glow_color or QColor(t["accent"])
+        if checked:
+            clip = QPainterPath()
+            clip.addRoundedRect(rect, 8.0, 8.0)
+            p.save()
+            p.setClipPath(clip)
+            radial = QRadialGradient(QPointF(rect.left() + 18.0, rect.center().y()), rect.width() * 0.72)
+            inner_col = QColor(glow)
+            inner_col.setAlpha(46 if self.dark else 30)
+            outer_col = QColor(glow)
+            outer_col.setAlpha(8 if self.dark else 4)
+            radial.setColorAt(0.0, inner_col)
+            radial.setColorAt(1.0, outer_col)
+            p.fillRect(rect, radial)
+            p.restore()
+            border_col = QColor(glow)
+            border_col.setAlpha(155 if self.dark else 140)
+            p.setPen(QPen(border_col, 1.0))
+        else:
+            border_col = _token_color(t["border_elevated"] if self._hover > 0.35 else t["card_border"])
+            p.setPen(QPen(border_col, 1.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(rect, 8.0, 8.0)
+        p.end()
+
+
+class WallpaperTile(QPushButton):
+    """Compact miniature visual preview card for generated procedural wallpapers."""
+
+    def __init__(self, label_text: str, style: str, palette=None, parent=None, dark: bool = True, accent: str = "blue"):
+        super().__init__("", parent)
+        self.label_text = label_text
+        self.style_name = style
+        self.palette = list(palette or [(0, 240, 255), (150, 60, 255), (255, 60, 140)])
+        self.dark = dark
+        self.accent = accent
+        self.high_contrast = False
+        self._hover = 0.0
+        self._hover_spring = SpringValue(0.0, response=0.12, parent=self, epsilon=0.01)
+        self._hover_spring.value_changed.connect(self._on_hover)
+        self.setFixedHeight(42)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(f"{label_text} wallpaper")
+        self.setToolTip(f"Apply {label_text} 4K wallpaper synced to lighting palette")
+
+    def _on_hover(self, value: float):
+        self._hover = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def enterEvent(self, event):
+        self._hover_spring.set_target(1.0, animate=self.isVisible())
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_spring.set_target(0.0, animate=self.isVisible())
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        t = tokens(self.dark, self.accent, high_contrast=self.high_contrast)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 8.0, 8.0)
+        p.save()
+        p.setClipPath(clip)
+
+        p.fillRect(rect, QColor("#090C14"))
+        c1 = QColor(*self.palette[0])
+        c2 = QColor(*self.palette[1 % len(self.palette)])
+        c3 = QColor(*self.palette[-1])
+
+        if self.style_name == "aurora_mesh":
+            g1 = QRadialGradient(QPointF(rect.left() + rect.width() * 0.25, rect.top() + rect.height() * 0.35), rect.width() * 0.6)
+            col1 = QColor(c1); col1.setAlpha(155)
+            g1.setColorAt(0.0, col1); g1.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.fillRect(rect, g1)
+            g2 = QRadialGradient(QPointF(rect.left() + rect.width() * 0.72, rect.top() + rect.height() * 0.45), rect.width() * 0.58)
+            col2 = QColor(c2); col2.setAlpha(150)
+            g2.setColorAt(0.0, col2); g2.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.fillRect(rect, g2)
+            ribbon = QPainterPath()
+            ribbon.moveTo(rect.left(), rect.top() + rect.height() * 0.62)
+            ribbon.cubicTo(
+                rect.left() + rect.width() * 0.35, rect.top() + rect.height() * 0.12,
+                rect.left() + rect.width() * 0.65, rect.top() + rect.height() * 0.80,
+                rect.right(), rect.top() + rect.height() * 0.25,
+            )
+            rcol = QColor(c3); rcol.setAlpha(140)
+            p.setPen(QPen(rcol, 2.2))
+            p.drawPath(ribbon)
+        elif self.style_name == "solar_horizon":
+            hy = rect.top() + rect.height() * 0.52
+            sun = QRadialGradient(QPointF(rect.center().x(), hy), rect.height() * 0.48)
+            sc1 = QColor(255, 196, 108, 220)
+            sc2 = QColor(c3); sc2.setAlpha(185)
+            sun.setColorAt(0.0, sc1); sun.setColorAt(0.55, sc2); sun.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.fillRect(rect, sun)
+            p.fillRect(QRectF(rect.left(), hy, rect.width(), rect.bottom() - hy), QColor("#0B101B"))
+            glow_line = QColor(c1); glow_line.setAlpha(200)
+            p.setPen(QPen(glow_line, 1.3))
+            p.drawLine(QPointF(rect.left(), hy), QPointF(rect.right(), hy))
+        elif self.style_name == "cyber_grid":
+            hy = rect.top() + rect.height() * 0.46
+            sky = QLinearGradient(rect.left(), rect.top(), rect.right(), hy)
+            sc1 = QColor(c2); sc1.setAlpha(105)
+            sc2 = QColor(c1); sc2.setAlpha(110)
+            sky.setColorAt(0.0, sc1); sky.setColorAt(1.0, sc2)
+            p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), hy - rect.top()), sky)
+            grid_col = QColor(c1); grid_col.setAlpha(125)
+            p.setPen(QPen(grid_col, 0.85))
+            p.drawLine(QPointF(rect.left(), hy), QPointF(rect.right(), hy))
+            cx = rect.center().x()
+            for dx in (-26, -13, 0, 13, 26):
+                p.drawLine(QPointF(cx, hy), QPointF(cx + dx * 1.9, rect.bottom()))
+            for row_t in (0.28, 0.58, 0.85):
+                y = hy + row_t * (rect.bottom() - hy)
+                p.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+        else:  # prism_rings
+            bg = QLinearGradient(rect.topLeft(), rect.bottomRight())
+            b1 = QColor(c2); b1.setAlpha(90)
+            b2 = QColor(c1); b2.setAlpha(70)
+            bg.setColorAt(0.0, b1); bg.setColorAt(1.0, b2)
+            p.fillRect(rect, bg)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for r_fac, col in ((0.16, c1), (0.28, c2), (0.40, c3)):
+                rc = QColor(col); rc.setAlpha(175)
+                p.setPen(QPen(rc, 1.25))
+                p.drawEllipse(rect.center(), rect.height() * r_fac, rect.height() * r_fac)
+
+        scrim = QLinearGradient(0.0, rect.top() + rect.height() * 0.25, 0.0, rect.bottom())
+        scrim.setColorAt(0.0, QColor(0, 0, 0, 0))
+        scrim.setColorAt(1.0, QColor(6, 8, 13, 205))
+        p.fillRect(rect, scrim)
+        if self._hover > 0.01 or self.isDown():
+            lift = QColor(255, 255, 255, 28 if self.isDown() else int(round(18 * self._hover)))
+            p.fillRect(rect, lift)
+
+        font = p.font()
+        font.setPixelSize(11)
+        font.setWeight(font.Weight.DemiBold)
+        p.setFont(font)
+        p.setPen(QColor("#F4F5F7"))
+        p.drawText(rect.adjusted(0, 0, 0, -4), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self.label_text)
+        p.restore()
+
+        border_col = _token_color(t["accent"]) if self.hasFocus() else _token_color(t["border_elevated"] if self._hover > 0.3 else t["border"])
+        p.setPen(QPen(border_col, 1.0))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(rect, 8.0, 8.0)
         p.end()
 
 
@@ -709,7 +962,7 @@ class ToggleSwitch(QAbstractButton):
 
 
 class TabBar(QWidget):
-    """Header tab container painting an interruptible spring-driven active-tab underline."""
+    """Header tab container painting a spring-driven floating capsule pill."""
 
     def __init__(self, buttons, parent=None, dark: bool = False, accent: str = "blue"):
         super().__init__(parent)
@@ -721,15 +974,16 @@ class TabBar(QWidget):
         self._indicator_x = 0.0
         self._indicator_w = 0.0
         self._initialized = False
+        self.setFixedHeight(30)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(14)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(2)
         for btn in self.buttons:
             layout.addWidget(btn)
 
-        self._x_spring = SpringValue(0.0, response=0.25, parent=self, epsilon=0.2)
-        self._w_spring = SpringValue(0.0, response=0.25, parent=self, epsilon=0.2)
+        self._x_spring = SpringValue(0.0, response=0.23, parent=self, epsilon=0.2)
+        self._w_spring = SpringValue(0.0, response=0.23, parent=self, epsilon=0.2)
         self._x_spring.value_changed.connect(self._on_x)
         self._w_spring.value_changed.connect(self._on_w)
 
@@ -780,18 +1034,24 @@ class TabBar(QWidget):
     def paintEvent(self, event):
         if self._indicator_w <= 0:
             x, w = self._target_geometry(self._active_index)
-            if w <= 0:
-                return
-            self._x_spring.snap(x)
-            self._w_spring.snap(w)
-            self._indicator_x, self._indicator_w = x, w
-            self._initialized = True
+            if w > 0:
+                self._x_spring.snap(x)
+                self._w_spring.snap(w)
+                self._indicator_x, self._indicator_w = x, w
+                self._initialized = True
         t = tokens(self.dark, self.accent, high_contrast=self.high_contrast)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(t["accent"]))
-        p.drawRoundedRect(QRectF(self._indicator_x, self.height() - 2.0, self._indicator_w, 2.0), 1.0, 1.0)
+        outer = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setBrush(QColor(t["subtle"]))
+        p.setPen(QPen(QColor(t["border_hairline"]), 1))
+        p.drawRoundedRect(outer, 8.0, 8.0)
+
+        if self._indicator_w > 0:
+            pill = QRectF(self._indicator_x, 2.5, self._indicator_w, max(4.0, self.height() - 5.0))
+            p.setBrush(_token_color(t["segment_active"]))
+            p.setPen(QPen(_token_color(t["card_border_top"] if self.dark else t["border_hairline"]), 1))
+            p.drawRoundedRect(pill, 6.0, 6.0)
         p.end()
 
 
@@ -1032,16 +1292,25 @@ class AccentPicker(QWidget):
 
 
 class SmoothProgressBar(QProgressBar):
-    """Progress bar with 10x sub-percent resolution and critically damped spring transitions."""
+    """Pill-rounded semantic meter with 10x sub-percent resolution and spring motion."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, dark: bool = True, accent: str = "blue", semantic_mode: str = "load"):
         super().__init__(parent)
+        self.dark = dark
+        self.accent = accent
+        self.high_contrast = False
+        self.semantic_mode = semantic_mode
         self._logical_min = 0
         self._logical_max = 100
         self._logical_value = 0
+        self.setFixedHeight(6)
         super().setRange(0, 1000)
         self._spring = SpringValue(0.0, response=0.32, parent=self, epsilon=0.5)
-        self._spring.value_changed.connect(lambda v: super(SmoothProgressBar, self).setValue(int(round(v))))
+        self._spring.value_changed.connect(self._on_anim_value)
+
+    def _on_anim_value(self, v: float):
+        super(SmoothProgressBar, self).setValue(int(round(v)))
+        self.update()
 
     def setRange(self, minimum: int, maximum: int):
         self._logical_min = int(minimum)
@@ -1058,39 +1327,101 @@ class SmoothProgressBar(QProgressBar):
         if not self.isVisible() or not animations_enabled():
             self._spring.snap(target)
             super().setValue(target)
+            self.update()
             return
         self._spring.set_target(float(target), animate=True)
 
+    def paintEvent(self, event):
+        t = tokens(self.dark, self.accent, high_contrast=self.high_contrast)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect())
+        rad = rect.height() / 2.0
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(t["groove"]))
+        p.drawRoundedRect(rect, rad, rad)
+
+        anim_pct = max(0.0, min(1.0, float(super().value()) / max(1, super().maximum())))
+        if anim_pct <= 0.001:
+            p.end()
+            return
+
+        role = str(self.property("role") or "")
+        pct = anim_pct * 100.0
+        warn_at = 80.0 if self.semantic_mode == "storage" else 75.0
+        if role == "critical" or pct >= 90.0:
+            fill_col = QColor(t["error"])
+        elif role == "warn" or pct >= warn_at:
+            fill_col = QColor(t["warn"])
+        else:
+            fill_col = QColor(t["meter_fill"])
+
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, rad, rad)
+        p.setClipPath(clip)
+        fill_w = max(rect.height(), rect.width() * anim_pct)
+        p.setBrush(fill_col)
+        p.drawRoundedRect(QRectF(rect.left(), rect.top(), fill_w, rect.height()), rad, rad)
+        p.end()
+
 
 class ClickSlider(QSlider):
-    """Horizontal slider that jumps directly to clicked track positions and supports smooth dragging."""
+    """Control Center tactile capsule slider with embedded glyph, click-jump, drag & scroll."""
 
-    def __init__(self, orientation=Qt.Orientation.Horizontal, parent=None):
+    def __init__(
+        self,
+        orientation=Qt.Orientation.Horizontal,
+        parent=None,
+        *,
+        icon_name: str = "",
+        dark: bool = True,
+        accent: str = "blue",
+        compact: bool = False,
+    ):
         super().__init__(orientation, parent)
+        self.icon_name = icon_name
+        self.dark = dark
+        self.accent = accent
+        self.high_contrast = False
+        self.compact = bool(compact)
         self._track_dragging = False
+        self._hover = 0.0
+        self._hover_spring = SpringValue(0.0, response=0.10, parent=self, epsilon=0.01)
+        self._hover_spring.value_changed.connect(self._on_hover)
+        self.setFixedHeight(18 if self.compact else 22)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def _on_hover(self, value: float):
+        self._hover = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def set_icon_name(self, name: str):
+        if name != self.icon_name:
+            self.icon_name = name
+            self.update()
+
     def _value_for_pos(self, pos_x: float) -> int:
-        opt = QStyleOptionSlider()
-        self.initStyleOption(opt)
-        groove = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self)
-        handle = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
-        handle_w = max(8, handle.width())
-        start = groove.x() + handle_w // 2
-        span = max(1, groove.width() - handle_w)
-        return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), int(round(pos_x)) - start, span, opt.upsideDown)
+        h = float(max(12, self.height()))
+        pad = h / 2.0
+        span = max(1.0, float(self.width()) - h)
+        ratio = max(0.0, min(1.0, (float(pos_x) - pad) / span))
+        return int(round(self.minimum() + ratio * (self.maximum() - self.minimum())))
+
+    def enterEvent(self, event):
+        self._hover_spring.set_target(1.0, animate=self.isVisible())
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_spring.set_target(0.0, animate=self.isVisible())
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.orientation() == Qt.Orientation.Horizontal:
-            opt = QStyleOptionSlider()
-            self.initStyleOption(opt)
-            handle = self.style().subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
-            if not handle.contains(event.position().toPoint()):
-                self._track_dragging = True
-                self.setSliderDown(True)
-                self.setValue(self._value_for_pos(event.position().x()))
-                event.accept()
-                return
+        if event.button() == Qt.MouseButton.LeftButton and self.orientation() == Qt.Orientation.Horizontal and self.isEnabled():
+            self._track_dragging = True
+            self.setSliderDown(True)
+            self.setValue(self._value_for_pos(event.position().x()))
+            event.accept()
+            return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -1108,6 +1439,81 @@ class ClickSlider(QSlider):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event):
+        if not self.isEnabled():
+            super().wheelEvent(event)
+            return
+        delta = event.angleDelta().y()
+        if delta:
+            step = 1 if (event.modifiers() & Qt.KeyboardModifier.ShiftModifier) else 5
+            next_val = self.value() + (step if delta > 0 else -step)
+            self.setValue(max(self.minimum(), min(self.maximum(), next_val)))
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def paintEvent(self, event):
+        t = tokens(self.dark, self.accent, high_contrast=self.high_contrast)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        rad = rect.height() / 2.0
+
+        track_col = _token_color(t["groove"])
+        border_col = _token_color(t["border"])
+        p.setBrush(track_col)
+        p.setPen(QPen(border_col, 1.0))
+        p.drawRoundedRect(rect, rad, rad)
+
+        span = max(1, self.maximum() - self.minimum())
+        frac = max(0.0, min(1.0, (self.value() - self.minimum()) / float(span)))
+        has_fill = frac > 0.001
+
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, rad, rad)
+        p.save()
+        p.setClipPath(clip)
+
+        fill_w = (rect.height() + frac * max(0.0, rect.width() - rect.height())) if has_fill else 0.0
+        if has_fill:
+            base_fill = QColor(t["slider_fill"])
+            if not self.isEnabled():
+                base_fill = QColor(t["muted"])
+                base_fill.setAlpha(135)
+            elif self.isSliderDown() or self._hover > 0.01:
+                lift_target = QColor("#FFFFFF") if self.dark else QColor("#000000")
+                amt = 0.35 if self.isSliderDown() else (0.22 * self._hover)
+                base_fill = _lerp_color(base_fill, lift_target, amt)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(base_fill)
+            p.drawRoundedRect(QRectF(rect.left(), rect.top(), fill_w, rect.height()), rad, rad)
+
+            if fill_w >= rect.height() + 5.0 and self.isEnabled():
+                notch_h = rect.height() * (0.50 if (self._hover > 0.25 or self.isSliderDown()) else 0.42)
+                notch_w = 2.5
+                notch_x = rect.left() + fill_w - 6.5
+                notch_y = rect.center().y() - notch_h / 2.0
+                notch_col = QColor(17, 24, 39, 85 if self._hover > 0.25 else 55) if self.dark else QColor(255, 255, 255, 165)
+                p.setBrush(notch_col)
+                p.drawRoundedRect(QRectF(notch_x, notch_y, notch_w, notch_h), notch_w / 2.0, notch_w / 2.0)
+
+        if self.icon_name:
+            icon_sz = 10.5 if self.compact else 12.0
+            glyph_rect = QRectF(
+                rect.left() + (rect.height() - icon_sz) / 2.0,
+                rect.center().y() - icon_sz / 2.0,
+                icon_sz,
+                icon_sz,
+            )
+            if has_fill:
+                glyph_col = QColor("#111827") if self.dark else QColor("#FFFFFF")
+            else:
+                glyph_col = QColor(t["muted"])
+            _draw_vector_glyph(p, self.icon_name, glyph_col, glyph_rect)
+
+        p.restore()
+        p.end()
 
 
 class CleanComboBox(QComboBox):

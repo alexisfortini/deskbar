@@ -56,7 +56,7 @@ def make_window(app, dark: bool = True) -> DeskbarWindow:
     engine = RGBEngine(config)
     engine.msi_connected = engine.kb_connected = engine.mouse_connected = True
     engine.kb_battery, engine.mouse_battery = 100, 87
-    fans, keyboard, mouse = engine.compute_frame(2.4, config.profiles[1])
+    fans, keyboard, mouse = engine.compute_frame(5.0, config.profiles[0])
     engine.preview_fans, engine.preview_kb_grid, engine.preview_mouse = fans, keyboard, mouse
     engine.preview_kb = keyboard[2]
 
@@ -153,11 +153,19 @@ if __name__ == "__main__":
     output.mkdir(parents=True, exist_ok=True)
 
     samples = (4.2, 5.0, 4.6, 6.8, 8.1, 7.4, 6.2, 9.4, 11.2, 14.1, 12.6, 15.0, 18.7, 22.0, 23.9, 24.6)
+    cpu_samples = (12, 15, 14, 19, 24, 21, 16, 15, 22, 27, 20, 17, 16, 19, 18)
+    gpu_samples = (28, 30, 35, 34, 41, 46, 39, 36, 38, 44, 48, 43, 40, 41, 42)
     for dark, label_name in ((True, "dark"), (False, "light")):
         window = make_window(app, dark=dark)
         window.traffic_chart.clear()
         for value in samples:
             window.traffic_chart.append(value)
+        window.cpu_sparkline.clear()
+        for value in cpu_samples:
+            window.cpu_sparkline.append(value)
+        window.gpu_sparkline.clear()
+        for value in gpu_samples:
+            window.gpu_sparkline.append(value)
         window.show()
         window._apply_theme(dark)
         for index, tab in ((0, "controls"), (1, "performance"), (2, "settings")):
