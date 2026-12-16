@@ -106,6 +106,8 @@ class SpringValue(QObject):
 class TransitionOverlay(QWidget):
     """Opaque-backed painter child overlay for flicker-free slides and theme cross-fades."""
 
+    finished = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -119,7 +121,7 @@ class TransitionOverlay(QWidget):
         self._progress = 0.0
         self._spring = SpringValue(0.0, response=0.20, parent=self, epsilon=0.002)
         self._spring.value_changed.connect(self._on_step)
-        self._spring.finished.connect(self._on_done)
+        self._spring.finished.connect(self._on_spring_finished)
         self.hide()
 
     def set_background(self, color: str | QColor) -> None:
@@ -134,6 +136,10 @@ class TransitionOverlay(QWidget):
         self._mode = "none"
         self._old_pix = None
         self._new_pix = None
+
+    def _on_spring_finished(self) -> None:
+        self._on_done()
+        self.finished.emit()
 
     def stop(self) -> None:
         if self._spring.is_running() or self.isVisible():
@@ -191,18 +197,25 @@ class TransitionOverlay(QWidget):
             p.setOpacity(max(0.0, 1.0 - t))
             p.drawPixmap(0, 0, self._old_pix)
         elif self._mode == "slide" and self._old_pix is not None and self._new_pix is not None:
-            r = float(self._clip_bottom_radius)
+            r = max(0.0, float(self._clip_bottom_radius) - 1.0)
+            clip_rect = QRectF(self.rect()).adjusted(1.0, 0.0, -1.0, -1.0)
             if r > 0:
                 clip_path = QPainterPath()
-                clip_path.addRoundedRect(QRectF(self.rect()).adjusted(0.0, -r, 0.0, 0.0), r, r)
+                clip_path.addRoundedRect(clip_rect.adjusted(0.0, -r, 0.0, 0.0), r, r)
                 p.setClipPath(clip_path)
-            p.fillRect(self.rect(), self._bg_color)
-            old_dx = -self._direction * self._distance * 0.65 * t
+            else:
+                p.setClipRect(clip_rect)
+            p.fillRect(clip_rect, self._bg_color)
+            old_dx = -self._direction * self._distance * 0.55 * t
             new_dx = self._direction * self._distance * (1.0 - t)
-            p.setOpacity(max(0.0, 1.0 - t * 1.15))
-            p.drawPixmap(QPointF(old_dx, 0.0), self._old_pix)
-            p.setOpacity(min(1.0, t))
-            p.drawPixmap(QPointF(new_dx, 0.0), self._new_pix)
+            old_alpha = max(0.0, 1.0 - t * 2.2)
+            new_alpha = max(0.0, min(1.0, (t - 0.12) / 0.78))
+            if old_alpha > 0.001:
+                p.setOpacity(old_alpha)
+                p.drawPixmap(QPointF(old_dx, 0.0), self._old_pix)
+            if new_alpha > 0.001:
+                p.setOpacity(new_alpha)
+                p.drawPixmap(QPointF(new_dx, 0.0), self._new_pix)
         p.end()
 
 
@@ -995,7 +1008,9 @@ class TabBar(QWidget):
             font.setPixelSize(12)
             font.setWeight(QFont.Weight.DemiBold)
             tw = QFontMetrics(font).horizontalAdvance(btn.text())
-            btn.setMinimumWidth(tw + 24)
+            target_w = tw + 24
+            if btn.minimumWidth() != target_w:
+                btn.setMinimumWidth(target_w)
 
     def _target_geometry(self, index: int) -> tuple[float, float]:
         if not self.buttons:

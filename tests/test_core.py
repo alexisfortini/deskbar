@@ -9,8 +9,11 @@ import struct
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+
+import psutil
 
 from deskbar.config import AppConfig, RGBProfile
 from deskbar.openrgb import (
@@ -975,6 +978,33 @@ class CleanerTests(unittest.TestCase):
         with patch('deskbar.system_cleaner.psutil.process_iter',return_value=[process]):
             self.assertEqual(SystemCleaner().kill_bloatware(),(0,0.0))
             process.kill.assert_not_called()
+
+    def test_bloatware_stats_only_queries_memory_for_vendor_processes(self):
+        other = Mock(info={'name': 'chrome.exe'})
+        razer = Mock(info={'name': 'razer central.exe'})
+        razer.memory_info.return_value = SimpleNamespace(rss=50 * 1024 * 1024)
+        msi_denied = Mock(info={'name': 'ledkeeper2.exe'})
+        msi_denied.memory_info.side_effect = psutil.AccessDenied(pid=1234)
+        msi_ok = Mock(info={'name': 'mystic_light_service.exe'})
+        msi_ok.memory_info.return_value = SimpleNamespace(rss=20 * 1024 * 1024)
+
+        cleaner = SystemCleaner()
+        with (
+            patch('deskbar.system_cleaner.psutil.process_iter', return_value=[other, razer, msi_denied, msi_ok]) as mock_iter,
+            patch.object(cleaner, 'installed_vendors', return_value=(True, True)),
+            patch('deskbar.system_cleaner.psutil.virtual_memory', return_value=SimpleNamespace(percent=50.0, used=16 * 1024**3, total=32 * 1024**3)),
+        ):
+            stats = cleaner.get_bloatware_stats()
+
+        mock_iter.assert_called_once_with(['name'])
+        other.memory_info.assert_not_called()
+        razer.memory_info.assert_called_once()
+        msi_denied.memory_info.assert_called_once()
+        msi_ok.memory_info.assert_called_once()
+        self.assertEqual(stats.razer_count, 1)
+        self.assertEqual(stats.razer_mb, 50.0)
+        self.assertEqual(stats.msi_count, 2)
+        self.assertEqual(stats.msi_mb, 20.0)
 
 
 class GeneralizationTests(unittest.TestCase):

@@ -359,6 +359,7 @@ class DeskbarWindow(QMainWindow):
         self._running_sync_task: str | None = None
         self._last_perf_snapshot = None
         self._initial_poll_done = False
+        self._pending_page_refresh = False
         self._gpu_probed = False
         self._last_sync_signature = None
         self._pending_update_url = ""
@@ -557,6 +558,7 @@ class DeskbarWindow(QMainWindow):
         root_layout.addWidget(self.stack, 1)
 
         self._page_transition = TransitionOverlay(self.root)
+        self._page_transition.finished.connect(self._on_page_transition_finished)
         self._controls_transition = TransitionOverlay(self.root)
         self._build_command_palette()
         self._build_toast_bar()
@@ -2073,8 +2075,24 @@ class DeskbarWindow(QMainWindow):
     def _set_app_mixer_open(self, open_: bool):
         self._set_controls_subview("apps" if open_ else "main")
 
+    def _page_slide_active(self) -> bool:
+        return hasattr(self, "_page_transition") and self._page_transition.isVisible()
+
+    def _refresh_active_page(self) -> None:
+        self._poll()
+        self._poll_network()
+        self._poll_performance()
+        self._poll_startup()
+
+    def _on_page_transition_finished(self) -> None:
+        if self._closing or not self._pending_page_refresh:
+            return
+        self._pending_page_refresh = False
+        self._refresh_active_page()
+
     def _open_page(self, index):
         index = max(0, min(2, int(index)))
+        self._pending_page_refresh = False
         self._close_command_palette()
         old_index = self.stack.currentIndex()
         if hasattr(self, "_page_transition"):
@@ -2117,10 +2135,10 @@ class DeskbarWindow(QMainWindow):
             )
         self._update_scroll_chrome()
         self._sync_timers()
-        self._poll()
-        self._poll_network()
-        self._poll_performance()
-        self._poll_startup()
+        if self._page_slide_active():
+            self._pending_page_refresh = True
+        else:
+            self._refresh_active_page()
 
     def _escape(self):
         if getattr(self, "btn_hotkey_record", None) and self.btn_hotkey_record._recording:
@@ -2496,6 +2514,9 @@ class DeskbarWindow(QMainWindow):
     def _poll(self):
         if self._closing or self.preview or not self.isVisible() or self.isMinimized():
             return
+        if self._page_slide_active():
+            self._pending_page_refresh = True
+            return
         self._sync_lighting_visibility()
         warnings = []
         has_conflict = bool(self.rgb_engine.msi_conflict_running or self.rgb_engine.razer_conflict_running)
@@ -2542,7 +2563,7 @@ class DeskbarWindow(QMainWindow):
             )
 
         self._run("status", read, quiet=True, done=self._status_result)
-        self._poll_startup()
+        self._poll_startup(force=first)
 
     def _status_result(self, result, failed):
         if failed:
@@ -3025,6 +3046,9 @@ class DeskbarWindow(QMainWindow):
     def _poll_performance(self):
         if self._closing or self.preview or not self.isVisible() or self.stack.currentIndex() != 1:
             return
+        if self._page_slide_active():
+            self._pending_page_refresh = True
+            return
         self._gpu_probed = True
         self._run("perf-status", self.perf_mgr.snapshot, quiet=True, done=self._perf_result)
 
@@ -3311,6 +3335,9 @@ class DeskbarWindow(QMainWindow):
     def _poll_network(self):
         if self._closing or self.preview or not self.isVisible() or self.stack.currentIndex() != 0:
             return
+        if self._page_slide_active():
+            self._pending_page_refresh = True
+            return
         self._run("network-status", self.network_mgr.snapshot, quiet=True, done=self._network_result)
 
     def _sync_startup(self, startup_enabled, boot_light_enabled):
@@ -3325,8 +3352,13 @@ class DeskbarWindow(QMainWindow):
         show_boot_light = bool(boot_light_enabled or self.rgb_engine.kb_connected or self.preview)
         self.boot_light_row.setVisible(show_boot_light)
 
-    def _poll_startup(self):
-        if self._closing or self.preview or not self.isVisible() or self.stack.currentIndex() != 2:
+    def _poll_startup(self, *, force: bool = False):
+        if self._closing or self.preview or not self.isVisible():
+            return
+        if not force and self.stack.currentIndex() != 2:
+            return
+        if self._page_slide_active():
+            self._pending_page_refresh = True
             return
         self._run(
             "startup-status",

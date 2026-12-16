@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics, QMouseEvent, QWheelEvent
+from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics, QMouseEvent, QPixmap, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -825,6 +825,57 @@ class UITests(unittest.TestCase):
         self.assertFalse(self.window._app_mixer_rows[0][1].muted)
         self.assertTrue(self.window._app_mixer_rows[1][1].muted)
         self.window._set_app_mixer_open(False)
+
+    def test_transition_overlay_finished_signal_and_deferred_page_refresh(self):
+        from deskbar.widgets import TransitionOverlay
+
+        overlay = TransitionOverlay(self.window.root)
+        finished_calls = []
+        overlay.finished.connect(lambda: finished_calls.append(True))
+
+        pix_a = QPixmap(64, 64)
+        pix_b = QPixmap(64, 64)
+        with patch("deskbar.widgets.animations_enabled", return_value=True):
+            overlay.start_slide(pix_a, pix_b)
+            self.assertTrue(overlay.isVisible())
+            overlay.stop()
+            self.assertFalse(overlay.isVisible())
+            self.assertEqual(finished_calls, [])
+
+            overlay.start_slide(pix_a, pix_b)
+            self.assertTrue(overlay.isVisible())
+            overlay._spring.finished.emit()
+            self.assertFalse(overlay.isVisible())
+            self.assertEqual(finished_calls, [True])
+
+        self.window._open_page(0)
+        self.window.preview = False
+        try:
+            with (
+                patch("deskbar.ui.animations_enabled", return_value=True),
+                patch("deskbar.widgets.animations_enabled", return_value=True),
+                patch.object(self.window, "_poll") as mock_poll,
+                patch.object(self.window, "_poll_network") as mock_net,
+                patch.object(self.window, "_poll_performance") as mock_perf,
+                patch.object(self.window, "_poll_startup") as mock_startup,
+            ):
+                self.window._open_page(2)
+                self.assertTrue(self.window._page_transition.isVisible())
+                self.assertTrue(self.window._pending_page_refresh)
+                mock_poll.assert_not_called()
+                mock_startup.assert_not_called()
+
+                self.window._page_transition._spring.finished.emit()
+                self.assertFalse(self.window._page_transition.isVisible())
+                self.assertFalse(self.window._pending_page_refresh)
+                mock_poll.assert_called_once()
+                mock_net.assert_called_once()
+                mock_perf.assert_called_once()
+                mock_startup.assert_called_once()
+        finally:
+            self.window._page_transition.stop()
+            self.window._pending_page_refresh = False
+            self.window.preview = True
 
 
 if __name__ == "__main__":

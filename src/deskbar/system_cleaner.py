@@ -79,6 +79,18 @@ _VENDOR_DIRS = {
 }
 
 
+def _safe_rss(proc) -> int:
+    info = getattr(proc, "info", None)
+    if isinstance(info, dict) and "memory_info" in info:
+        mem = info["memory_info"]
+        return int(mem.rss) if mem else 0
+    try:
+        mem = proc.memory_info()
+    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+        return 0
+    return int(mem.rss) if mem else 0
+
+
 class SystemCleaner:
     """Monitors and terminates Razer/MSI bloatware, trims working-set RAM, and cleans temp files."""
 
@@ -117,17 +129,15 @@ class SystemCleaner:
         msi_count = 0
         msi_bytes = 0
 
-        for p in psutil.process_iter(["name", "memory_info"]):
+        for p in psutil.process_iter(["name"]):
             try:
                 name = (p.info.get("name") or "").lower()
-                mem = p.info.get("memory_info")
-                rss = mem.rss if mem else 0
                 if name in RAZER_PROCESS_NAMES:
                     razer_count += 1
-                    razer_bytes += rss
+                    razer_bytes += _safe_rss(p)
                 elif name in MSI_PROCESS_NAMES:
                     msi_count += 1
-                    msi_bytes += rss
+                    msi_bytes += _safe_rss(p)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
 
@@ -155,12 +165,12 @@ class SystemCleaner:
         if include_msi:
             target_names.update(MSI_PROCESS_NAMES)
 
-        for p in psutil.process_iter(["pid", "name", "memory_info"]):
+        for p in psutil.process_iter(["pid", "name"]):
             try:
                 name = (p.info.get("name") or "").lower()
                 is_target = name in target_names
                 if is_target:
-                    rss = p.info["memory_info"].rss if p.info.get("memory_info") else 0
+                    rss = _safe_rss(p)
                     try:
                         p.kill()
                         p.wait(timeout=2)
