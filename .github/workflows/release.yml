@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+
+      - name: Build standalone Windows bundle
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_standalone.ps1
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Push-Location dist
+          Get-ChildItem -File | Where-Object { $_.Name -like 'Deskbar-*' -and ($_.Extension -eq '.zip' -or $_.Extension -eq '.exe') } | ForEach-Object {
+            $hash = (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Out-File -Encoding ascii SHA256SUMS.txt
+          Pop-Location
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Deskbar-Windows-x64.zip
+            dist/Deskbar-Setup-*.exe
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

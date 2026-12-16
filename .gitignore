@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+*.spec
+.pytest_cache/
+
+# Virtual environments
+.venv
+
+# Compiled local launcher & logs
+Deskbar.exe
+*.log
+
+# Generated local verification captures and diagnostics
+artifacts/

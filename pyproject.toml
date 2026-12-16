@@ -1,0 +1,23 @@
+[project]
+name = "deskbar"
+version = "0.4.0"
+description = "A compact, native Windows 11 tray flyout for display, audio, lighting, networking, and system telemetry."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "comtypes>=1.4.17",
+    "hidapi>=0.15.0",
+    "pillow>=13.0.0",
+    "psutil>=7.2.2",
+    "pycaw>=20260927",
+    "pyside6>=6.12.0",
+    "screen-brightness-control>=0.27.2",
+]
+
+[project.scripts]
+deskbar = "deskbar:main"
+
+[build-system]
+requires = ["uv_build>=0.12.19,<0.13.0"]
+build-backend = "uv_build"

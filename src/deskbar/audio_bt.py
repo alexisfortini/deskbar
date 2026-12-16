@@ -1,0 +1,630 @@
+from __future__ import annotations
+
+import ctypes
+import functools
+import logging
+import re
+import time
+import warnings
+from ctypes import HRESULT, POINTER, Structure, byref, c_float, c_int, c_uint, c_void_p, c_wchar_p
+from ctypes.wintypes import BOOL, DWORD, LPCWSTR, ULONG
+from dataclasses import dataclass
+from typing import List, Optional
+
+import comtypes
+from comtypes import COMMETHOD, GUID, IUnknown
+from pycaw.constants import CLSID_MMDeviceEnumerator
+from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume, IMMDeviceEnumerator
+
+PKEY_DEVICE_DESC = "{A45C254E-DF1C-4EFD-8020-67D146A850E0} 2"
+PKEY_DEVICE_ENUMERATOR = "{A45C254E-DF1C-4EFD-8020-67D146A850E0} 24"
+PKEY_IFACE_FRIENDLY_NAME = "{B3F8FA53-0004-438E-9003-51A46E139BFC} 6"
+
+_GENERIC_ENDPOINT_DESCS = frozenset({
+    "speakers",
+    "headphones",
+    "headset",
+    "digital output",
+    "line out",
+    "output",
+    "nvidia output",
+    "amd output",
+    "realtek digital output",
+})
+
+_BT_NAME_SUFFIX_RE = re.compile(
+    r"(?:\s*-\s*Find My)?(?:\s+(?:Hands-Free(?:\s+AG\s+Audio)?|Stereo|Avrcp\s+Transport))+$",
+    re.IGNORECASE,
+)
+
+def com_thread(method):
+    """Balance COM initialization on the thread that owns each short-lived object."""
+    @functools.wraps(method)
+    def wrapped(*args, **kwargs):
+        comtypes.CoInitialize()
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="COMError attempting to get property", category=UserWarning, module="pycaw.utils")
+                return method(*args, **kwargs)
+        finally:
+            comtypes.CoUninitialize()
+    return wrapped
+
+IID_IDeviceTopology = GUID("{2A07407E-6497-4A18-9787-32F79BD0D98F}")
+IID_IPart = GUID("{AE2DE0E4-5BCA-4F2D-AA46-5D13F8FDB3A9}")
+IID_IKsControl = GUID("{28F54685-06FD-11D2-B27A-00A0C9223196}")
+KSPROPSETID_BtAudio = GUID("{7FA06C40-B8F6-4C7E-8556-E8C33A12E54D}")
+
+KSPROPERTY_ONESHOT_RECONNECT = 0
+KSPROPERTY_ONESHOT_DISCONNECT = 1
+KSPROPERTY_TYPE_GET = 0x00000001
+
+CLSID_PolicyConfigClient = GUID("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")
+IID_IPolicyConfig = GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")
+
+
+class KSPROPERTY(Structure):
+    _fields_ = [
+        ("Set", GUID),
+        ("Id", ULONG),
+        ("Flags", ULONG),
+    ]
+
+
+class IConnector(IUnknown):
+    _iid_ = GUID("{9C2C4058-23F5-41DE-877A-DF3AF236A09E}")
+    _methods_ = [
+        COMMETHOD([], HRESULT, "GetType", (["out"], POINTER(c_uint), "pType")),
+        COMMETHOD([], HRESULT, "GetDataFlow", (["out"], POINTER(c_uint), "pFlow")),
+        COMMETHOD([], HRESULT, "ConnectTo", (["in"], POINTER(IUnknown), "pConnectTo")),
+        COMMETHOD([], HRESULT, "Disconnect"),
+        COMMETHOD([], HRESULT, "IsConnected", (["out"], POINTER(c_uint), "pbConnected")),
+        COMMETHOD([], HRESULT, "GetConnectedTo", (["out"], POINTER(POINTER(IUnknown)), "ppConTo")),
+    ]
+
+
+class IDeviceTopology(IUnknown):
+    _iid_ = IID_IDeviceTopology
+    _methods_ = [
+        COMMETHOD([], HRESULT, "GetConnectorCount", (["out"], POINTER(c_uint), "pCount")),
+        COMMETHOD([], HRESULT, "GetConnector", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IConnector)), "ppConnector")),
+        COMMETHOD([], HRESULT, "GetSubunitCount", (["out"], POINTER(c_uint), "pCount")),
+        COMMETHOD([], HRESULT, "GetSubunit", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IUnknown)), "ppSubunit")),
+        COMMETHOD([], HRESULT, "GetPartById", (["in"], c_uint, "nId"), (["out"], POINTER(POINTER(IUnknown)), "ppPart")),
+        COMMETHOD([], HRESULT, "GetDeviceId", (["out"], POINTER(c_wchar_p), "ppwstrDeviceId")),
+    ]
+
+
+class IPart(IUnknown):
+    _iid_ = IID_IPart
+    _methods_ = [
+        COMMETHOD([], HRESULT, "GetName", (["out"], POINTER(c_void_p), "ppwstrName")),
+        COMMETHOD([], HRESULT, "GetLocalId", (["out"], POINTER(c_uint), "pnId")),
+        COMMETHOD([], HRESULT, "GetGlobalId", (["out"], POINTER(c_void_p), "ppwstrGlobalId")),
+        COMMETHOD([], HRESULT, "GetPartType", (["out"], POINTER(c_uint), "pPartType")),
+        COMMETHOD([], HRESULT, "GetSubType", (["out"], POINTER(GUID), "pSubType")),
+        COMMETHOD([], HRESULT, "GetControlInterfaceCount", (["out"], POINTER(c_uint), "pCount")),
+        COMMETHOD([], HRESULT, "GetControlInterface", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IUnknown)), "ppInterfaceDesc")),
+        COMMETHOD([], HRESULT, "EnumPartsIncoming", (["out"], POINTER(POINTER(IUnknown)), "ppParts")),
+        COMMETHOD([], HRESULT, "EnumPartsOutgoing", (["out"], POINTER(POINTER(IUnknown)), "ppParts")),
+        COMMETHOD([], HRESULT, "GetTopologyObject", (["out"], POINTER(POINTER(IDeviceTopology)), "ppTopology")),
+    ]
+
+
+class IKsControl(IUnknown):
+    _iid_ = IID_IKsControl
+    _methods_ = [
+        COMMETHOD(
+            [],
+            HRESULT,
+            "KsProperty",
+            (["in"], POINTER(KSPROPERTY), "Property"),
+            (["in"], ULONG, "PropertyLength"),
+            (["in"], c_void_p, "PropertyData"),
+            (["in"], ULONG, "DataLength"),
+            (["out"], POINTER(ULONG), "BytesReturned"),
+        ),
+    ]
+
+
+class IPolicyConfig(IUnknown):
+    _iid_ = IID_IPolicyConfig
+    _methods_ = [
+        COMMETHOD([], HRESULT, "GetMixFormat", (["in"], LPCWSTR, "pszDeviceName"), (["out"], POINTER(c_void_p), "ppFormat")),
+        COMMETHOD([], HRESULT, "GetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bDefault"), (["out"], POINTER(c_void_p), "ppFormat")),
+        COMMETHOD([], HRESULT, "ResetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName")),
+        COMMETHOD([], HRESULT, "SetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "pEndpointFormat"), (["in"], c_void_p, "MixFormat")),
+        COMMETHOD([], HRESULT, "GetProcessingPeriod", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bDefault"), (["out"], POINTER(c_void_p), "pmftDefaultPeriod"), (["out"], POINTER(c_void_p), "pmftMinimumPeriod")),
+        COMMETHOD([], HRESULT, "SetProcessingPeriod", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "pmftPeriod")),
+        COMMETHOD([], HRESULT, "GetShareMode", (["in"], LPCWSTR, "pszDeviceName"), (["out"], POINTER(c_void_p), "pMode")),
+        COMMETHOD([], HRESULT, "SetShareMode", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "mode")),
+        COMMETHOD([], HRESULT, "GetPropertyValue", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bFxStore"), (["in"], c_void_p, "key"), (["out"], POINTER(c_void_p), "pv")),
+        COMMETHOD([], HRESULT, "SetPropertyValue", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bFxStore"), (["in"], c_void_p, "key"), (["in"], c_void_p, "pv")),
+        COMMETHOD([], HRESULT, "SetDefaultEndpoint", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_uint, "role")),
+        COMMETHOD([], HRESULT, "SetEndpointVisibility", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bVisible")),
+    ]
+
+
+@dataclass
+class AudioDeviceItem:
+    id: str
+    name: str
+    short_name: str
+    is_connected: bool
+    is_default: bool
+    is_bluetooth: bool
+    category: str  # "bluetooth", "output"
+    raw_name: str = ""
+    bt_group: str = ""
+
+
+@dataclass
+class AppAudioSession:
+    name: str
+    process_name: str
+    volume: int
+    muted: bool
+    active: bool = True
+
+
+_FRIENDLY_APP_NAMES = {
+    "chrome": "Chrome",
+    "msedge": "Edge",
+    "firefox": "Firefox",
+    "brave": "Brave",
+    "opera": "Opera",
+    "spotify": "Spotify",
+    "discord": "Discord",
+    "vlc": "VLC",
+    "code": "VS Code",
+    "obs64": "OBS Studio",
+    "obs32": "OBS Studio",
+    "steamwebhelper": "Steam",
+    "steam": "Steam",
+    "teams": "Teams",
+    "ms-teams": "Teams",
+    "slack": "Slack",
+    "zoom": "Zoom",
+}
+
+
+def friendly_app_name(process_name: str) -> str:
+    stem = re.sub(r"\.exe$", "", str(process_name or "").strip(), flags=re.IGNORECASE)
+    if not stem:
+        return "App"
+    key = stem.lower()
+    if key in _FRIENDLY_APP_NAMES:
+        return _FRIENDLY_APP_NAMES[key]
+    cleaned = re.sub(r"[_-]+", " ", stem).strip()
+    return cleaned.title() if cleaned.islower() or cleaned.isupper() else cleaned
+
+
+def is_bluetooth_enumerator(enumerator: Optional[str]) -> bool:
+    return (enumerator or "").strip().upper().startswith("BTH")
+
+
+def is_handsfree_endpoint(friendly_name: str, enumerator: Optional[str] = None) -> bool:
+    if (enumerator or "").strip().upper() == "BTHHFENUM":
+        return True
+    return "hands-free" in (friendly_name or "").lower()
+
+
+def _extract_parenthetical(text: str) -> str:
+    match = re.search(r"\(([^()]+)\)\s*$", text.strip())
+    return match.group(1).strip() if match else ""
+
+
+def bluetooth_group_key(iface_name: str, friendly_name: str) -> str:
+    base = (iface_name or "").strip() or _extract_parenthetical(friendly_name) or (friendly_name or "").strip()
+    while True:
+        trimmed = _BT_NAME_SUFFIX_RE.sub("", base).strip()
+        if trimmed == base:
+            break
+        base = trimmed
+    return re.sub(r"\s+", " ", base).strip().lower()
+
+
+def clean_audio_name(
+    friendly_name: str,
+    device_desc: str = "",
+    iface_name: str = "",
+    is_bluetooth: bool = False,
+) -> str:
+    fname = (friendly_name or "").strip()
+    desc = (device_desc or "").strip()
+    iface = (iface_name or "").strip()
+
+    if is_bluetooth:
+        base = iface or _extract_parenthetical(fname) or fname
+        while True:
+            trimmed = _BT_NAME_SUFFIX_RE.sub("", base).strip()
+            if trimmed == base:
+                break
+            base = trimmed
+        return re.sub(r"\s+", " ", base).strip() or fname
+
+    if desc and desc.lower() not in _GENERIC_ENDPOINT_DESCS:
+        return desc
+
+    inferred_desc = desc or fname.split("(")[0].strip()
+    inferred_iface = iface or _extract_parenthetical(fname)
+    if inferred_iface:
+        cleaned_iface = inferred_iface
+        for noise in (
+            "High Definition Audio Device",
+            "High Definition Audio",
+            "(R) Audio",
+            "Audio Device",
+        ):
+            cleaned_iface = re.sub(re.escape(noise), "", cleaned_iface, flags=re.IGNORECASE)
+        cleaned_iface = re.sub(r"^\s*\d+-\s*", "", cleaned_iface)
+        cleaned_iface = re.sub(r"\s+", " ", cleaned_iface).strip(" -()")
+        if cleaned_iface and inferred_desc and cleaned_iface.lower() != inferred_desc.lower():
+            return f"{inferred_desc} ({cleaned_iface})"
+    return inferred_desc or fname
+
+
+class AudioBluetoothManager:
+    """Manages instant Bluetooth audio Connect/Disconnect, Default Output switching, and Master Volume."""
+
+    @com_thread
+    def get_default_output_id(self) -> Optional[str]:
+        try:
+            enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+            default_dev = enum.GetDefaultAudioEndpoint(0, 0)  # eRender, eConsole
+            return default_dev.GetId()
+        except Exception:
+            return None
+
+    @com_thread
+    def list_audio_devices(self) -> List[AudioDeviceItem]:
+        items: List[AudioDeviceItem] = []
+        try:
+            default_id = self.get_default_output_id()
+            bt_by_group: dict[str, AudioDeviceItem] = {}
+
+            for dev in AudioUtilities.GetAllDevices(data_flow=0):
+                fname = dev.FriendlyName or ""
+                if not fname or not dev.id.startswith("{0.0.0."):
+                    # Only include playback (eRender = {0.0.0.00000000}) endpoints
+                    continue
+                state_str = str(dev.state)
+                is_active = "Active" in state_str
+                is_unplugged = "Unplugged" in state_str
+                if not is_active and not is_unplugged:
+                    continue
+
+                props = getattr(dev, "properties", None) or {}
+                enum_name = props.get(PKEY_DEVICE_ENUMERATOR)
+                desc = props.get(PKEY_DEVICE_DESC) or ""
+                iface = props.get(PKEY_IFACE_FRIENDLY_NAME) or ""
+
+                is_bt = is_bluetooth_enumerator(enum_name)
+                if is_bt:
+                    if is_handsfree_endpoint(fname, enum_name):
+                        continue
+                    group = bluetooth_group_key(iface, fname)
+                    display_name = clean_audio_name(fname, desc, iface, is_bluetooth=True)
+                    item = AudioDeviceItem(
+                        id=dev.id,
+                        name=display_name,
+                        short_name=display_name,
+                        is_connected=is_active,
+                        is_default=(dev.id == default_id),
+                        is_bluetooth=True,
+                        category="bluetooth",
+                        raw_name=fname,
+                        bt_group=group,
+                    )
+                    existing = bt_by_group.get(group)
+                    if existing is None or (item.is_connected and not existing.is_connected) or (item.is_default and not existing.is_default):
+                        bt_by_group[group] = item
+                elif is_active:
+                    display_name = clean_audio_name(fname, desc, iface, is_bluetooth=False)
+                    items.append(
+                        AudioDeviceItem(
+                            id=dev.id,
+                            name=display_name,
+                            short_name=display_name,
+                            is_connected=True,
+                            is_default=(dev.id == default_id),
+                            is_bluetooth=False,
+                            category="output",
+                            raw_name=fname,
+                            bt_group="",
+                        )
+                    )
+
+            items.extend(bt_by_group.values())
+        except Exception:
+            pass
+
+        items.sort(key=lambda x: (not x.is_default, not x.is_connected, not x.is_bluetooth, x.name.lower()))
+        return items
+
+    @com_thread
+    def set_default_endpoint(self, device_id: str) -> bool:
+        try:
+            policy = comtypes.CoCreateInstance(CLSID_PolicyConfigClient, IPolicyConfig, comtypes.CLSCTX_ALL)
+            for role in (0, 1, 2):  # eConsole, eMultimedia, eCommunications
+                policy.SetDefaultEndpoint(device_id, role)
+            return True
+        except Exception:
+            return False
+
+    @com_thread
+    def toggle_bluetooth_device(self, device_id: str, connect: bool) -> bool:
+        """
+        Triggers native Windows CoreAudio KSPROPERTY_ONESHOT_RECONNECT / DISCONNECT
+        on all matching Bluetooth endpoints (A2DP + HFP) and sets as default output when connecting.
+        """
+        try:
+            enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+            prop_id = KSPROPERTY_ONESHOT_RECONNECT if connect else KSPROPERTY_ONESHOT_DISCONNECT
+            prop = KSPROPERTY(Set=KSPROPSETID_BtAudio, Id=prop_id, Flags=KSPROPERTY_TYPE_GET)
+
+            all_devices = list(AudioUtilities.GetAllDevices())
+            target_group = ""
+            for dev in all_devices:
+                if dev.id == device_id:
+                    props = getattr(dev, "properties", None) or {}
+                    target_group = bluetooth_group_key(
+                        props.get(PKEY_IFACE_FRIENDLY_NAME) or "",
+                        dev.FriendlyName or "",
+                    )
+                    break
+
+            matched_render_id: Optional[str] = None
+            success = False
+
+            for dev in all_devices:
+                fname = dev.FriendlyName or ""
+                props = getattr(dev, "properties", None) or {}
+                enum_name = props.get(PKEY_DEVICE_ENUMERATOR)
+                iface = props.get(PKEY_IFACE_FRIENDLY_NAME) or ""
+
+                match = dev.id == device_id
+                if not match and target_group and is_bluetooth_enumerator(enum_name):
+                    match = bluetooth_group_key(iface, fname) == target_group
+                if not match:
+                    continue
+
+                if dev.id.startswith("{0.0.0.") and not is_handsfree_endpoint(fname, enum_name):
+                    matched_render_id = dev.id
+
+                try:
+                    topo = dev._dev.Activate(IID_IDeviceTopology, comtypes.CLSCTX_ALL, None).QueryInterface(IDeviceTopology)
+                    conn_to = topo.GetConnector(0).GetConnectedTo()
+                    filter_topo = conn_to.QueryInterface(IPart).GetTopologyObject()
+                    filter_id = filter_topo.GetDeviceId()
+                    filter_dev = enum.GetDevice(filter_id)
+                    ks_unk = filter_dev.Activate(IID_IKsControl, comtypes.CLSCTX_ALL, None)
+                    ks = ks_unk.QueryInterface(IKsControl)
+                    ks.KsProperty(byref(prop), ctypes.sizeof(prop), None, 0)
+                    success = True
+                except Exception:
+                    pass
+
+            if not success:
+                return False
+
+            # Reconnection is asynchronous. Routing before the endpoint is active
+            # often fails even when the Bluetooth request was accepted.
+            deadline = time.monotonic() + 8.0
+            while matched_render_id and time.monotonic() < deadline:
+                matches = [
+                    d for d in self.list_audio_devices()
+                    if d.id == matched_render_id or (target_group and d.bt_group == target_group)
+                ]
+                active = next((d for d in matches if d.is_connected), None)
+                if connect and active:
+                    return self.set_default_endpoint(active.id)
+                if not connect and matches and active is None:
+                    return True
+                time.sleep(0.25)
+            return False
+        except Exception:
+            return False
+
+    @com_thread
+    def get_master_volume(self) -> tuple[Optional[int], bool]:
+        """Returns (volume_0_to_100, is_muted)."""
+        try:
+            speakers = AudioUtilities.GetSpeakers()
+            volume = speakers.EndpointVolume
+            scalar = volume.GetMasterVolumeLevelScalar()
+            muted = bool(volume.GetMute())
+            return int(round(scalar * 100)), muted
+        except Exception:
+            return None, False
+
+    @com_thread
+    def set_master_volume(self, level_0_to_100: int) -> bool:
+        try:
+            speakers = AudioUtilities.GetSpeakers()
+            volume = speakers.EndpointVolume
+            scalar = max(0.0, min(1.0, level_0_to_100 / 100.0))
+            volume.SetMasterVolumeLevelScalar(scalar, None)
+            return True
+        except Exception:
+            logging.getLogger(__name__).exception("Could not change master volume")
+            return False
+
+    @com_thread
+    def toggle_mute(self) -> Optional[bool]:
+        try:
+            speakers = AudioUtilities.GetSpeakers()
+            volume = speakers.EndpointVolume
+            new_mute = not bool(volume.GetMute())
+            volume.SetMute(1 if new_mute else 0, None)
+            return new_mute
+        except Exception:
+            return None
+
+    @com_thread
+    def get_default_input_id(self) -> Optional[str]:
+        try:
+            enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+            default_dev = enum.GetDefaultAudioEndpoint(1, 0)  # eCapture, eConsole
+            return default_dev.GetId()
+        except Exception:
+            return None
+
+    @com_thread
+    def list_input_devices(self) -> List[AudioDeviceItem]:
+        items: List[AudioDeviceItem] = []
+        try:
+            default_id = self.get_default_input_id()
+            for dev in AudioUtilities.GetAllDevices(data_flow=1):
+                fname = dev.FriendlyName or ""
+                if not fname or not dev.id.startswith("{0.0.1."):
+                    continue
+                if "Active" not in str(dev.state):
+                    continue
+                props = getattr(dev, "properties", None) or {}
+                enum_name = props.get(PKEY_DEVICE_ENUMERATOR)
+                desc = props.get(PKEY_DEVICE_DESC) or ""
+                iface = props.get(PKEY_IFACE_FRIENDLY_NAME) or ""
+                is_bt = is_bluetooth_enumerator(enum_name)
+                display_name = clean_audio_name(fname, desc, iface, is_bluetooth=is_bt)
+                items.append(
+                    AudioDeviceItem(
+                        id=dev.id,
+                        name=display_name,
+                        short_name=display_name,
+                        is_connected=True,
+                        is_default=(dev.id == default_id),
+                        is_bluetooth=is_bt,
+                        category="input",
+                        raw_name=fname,
+                        bt_group="",
+                    )
+                )
+        except Exception:
+            pass
+        items.sort(key=lambda x: (not x.is_default, x.name.lower()))
+        return items
+
+    @com_thread
+    def get_mic_mute(self) -> Optional[bool]:
+        try:
+            enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+            mic = enum.GetDefaultAudioEndpoint(1, 0)  # eCapture, eConsole
+            iface = mic.Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None)
+            vol = ctypes.cast(iface, ctypes.POINTER(IAudioEndpointVolume))
+            return bool(vol.GetMute())
+        except Exception:
+            return None
+
+    @com_thread
+    def toggle_mic_mute(self) -> Optional[bool]:
+        try:
+            enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
+            mic = enum.GetDefaultAudioEndpoint(1, 0)  # eCapture, eConsole
+            iface = mic.Activate(IAudioEndpointVolume._iid_, comtypes.CLSCTX_ALL, None)
+            vol = ctypes.cast(iface, ctypes.POINTER(IAudioEndpointVolume))
+            new_mute = not bool(vol.GetMute())
+            vol.SetMute(1 if new_mute else 0, None)
+            return new_mute
+        except Exception:
+            return None
+
+    @com_thread
+    def list_app_sessions(self) -> List[AppAudioSession]:
+        grouped: dict[str, dict] = {}
+        try:
+            for session in AudioUtilities.GetAllSessions():
+                proc = getattr(session, "Process", None)
+                simple = getattr(session, "SimpleAudioVolume", None)
+                if proc is None or simple is None:
+                    continue
+                try:
+                    raw_name = proc.name()
+                except Exception:
+                    continue
+                key = str(raw_name or "").strip().lower()
+                if not key:
+                    continue
+                try:
+                    vol_pct = max(0, min(100, int(round(simple.GetMasterVolume() * 100.0))))
+                    muted = bool(simple.GetMute())
+                    active = int(getattr(session, "State", 0) or 0) == 1
+                except Exception:
+                    continue
+                entry = grouped.get(key)
+                if entry is None:
+                    grouped[key] = {
+                        "process_name": key,
+                        "name": friendly_app_name(raw_name),
+                        "vols": [vol_pct],
+                        "muted": [muted],
+                        "active": active,
+                    }
+                else:
+                    entry["vols"].append(vol_pct)
+                    entry["muted"].append(muted)
+                    entry["active"] = entry["active"] or active
+        except Exception:
+            return []
+
+        items = [
+            AppAudioSession(
+                name=e["name"],
+                process_name=e["process_name"],
+                volume=int(round(sum(e["vols"]) / len(e["vols"]))),
+                muted=all(e["muted"]),
+                active=bool(e["active"]),
+            )
+            for e in grouped.values()
+        ]
+        items.sort(key=lambda s: (not s.active, s.name.lower()))
+        return items[:6]
+
+    @com_thread
+    def set_app_volume(self, process_name: str, level_0_to_100: int) -> bool:
+        target = str(process_name or "").strip().lower()
+        if not target:
+            return False
+        scalar = max(0.0, min(1.0, float(level_0_to_100) / 100.0))
+        updated = False
+        try:
+            for session in AudioUtilities.GetAllSessions():
+                proc = getattr(session, "Process", None)
+                simple = getattr(session, "SimpleAudioVolume", None)
+                if proc is None or simple is None:
+                    continue
+                try:
+                    if (proc.name() or "").strip().lower() == target:
+                        simple.SetMasterVolume(scalar, None)
+                        updated = True
+                except Exception:
+                    continue
+        except Exception:
+            return False
+        return updated
+
+    @com_thread
+    def toggle_app_mute(self, process_name: str) -> Optional[bool]:
+        target = str(process_name or "").strip().lower()
+        if not target:
+            return None
+        matches = []
+        try:
+            for session in AudioUtilities.GetAllSessions():
+                proc = getattr(session, "Process", None)
+                simple = getattr(session, "SimpleAudioVolume", None)
+                if proc is None or simple is None:
+                    continue
+                try:
+                    if (proc.name() or "").strip().lower() == target:
+                        matches.append(simple)
+                except Exception:
+                    continue
+            if not matches:
+                return None
+            new_mute = not all(bool(s.GetMute()) for s in matches)
+            for simple in matches:
+                simple.SetMute(1 if new_mute else 0, None)
+            return new_mute
+        except Exception:
+            return None
