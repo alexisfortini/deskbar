@@ -398,6 +398,19 @@ def _draw_vector_glyph(p: QPainter, name: str, color: QColor, bounds: QRectF) ->
         p.setBrush(color)
         for dx, dy in ((0.50, 0.35), (0.36, 0.58), (0.64, 0.58)):
             p.drawEllipse(QPointF(s * dx, s * dy), s * 0.065, s * 0.065)
+    elif name == "headphones":
+        arc = QRectF(s * 0.18, s * 0.16, s * 0.64, s * 0.64)
+        p.drawArc(arc, 0 * 16, 180 * 16)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(s * 0.15, s * 0.50, s * 0.16, s * 0.32), s * 0.06, s * 0.06)
+        p.drawRoundedRect(QRectF(s * 0.69, s * 0.50, s * 0.16, s * 0.32), s * 0.06, s * 0.06)
+    elif name == "bluetooth":
+        mid_x = s * 0.50
+        p.drawLine(QPointF(mid_x, s * 0.14), QPointF(mid_x, s * 0.86))
+        p.drawLine(QPointF(mid_x, s * 0.14), QPointF(s * 0.72, s * 0.33))
+        p.drawLine(QPointF(s * 0.72, s * 0.33), QPointF(s * 0.28, s * 0.67))
+        p.drawLine(QPointF(mid_x, s * 0.86), QPointF(s * 0.72, s * 0.67))
+        p.drawLine(QPointF(s * 0.72, s * 0.67), QPointF(s * 0.28, s * 0.33))
     p.restore()
 
 
@@ -515,7 +528,7 @@ class PresetTile(QPushButton):
             border_col.setAlpha(155 if self.dark else 140)
             p.setPen(QPen(border_col, 1.0))
         else:
-            border_col = _token_color(t["border_elevated"] if self._hover > 0.35 else t["card_border"])
+            border_col = _token_color(t["border_elevated"] if self._hover > 0.35 else t["border_hairline"])
             p.setPen(QPen(border_col, 1.0))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(rect, 8.0, 8.0)
@@ -628,9 +641,9 @@ class WallpaperTile(QPushButton):
                 p.setPen(QPen(rc, 1.2))
                 p.drawEllipse(ring_center, rect.height() * r_fac, rect.height() * r_fac)
 
-        scrim = QLinearGradient(0.0, rect.top() + rect.height() * 0.42, 0.0, rect.bottom())
+        scrim = QLinearGradient(0.0, rect.top() + rect.height() * 0.34, 0.0, rect.bottom())
         scrim.setColorAt(0.0, QColor(0, 0, 0, 0))
-        scrim.setColorAt(1.0, QColor(6, 8, 13, 232))
+        scrim.setColorAt(1.0, QColor(6, 8, 13, 240))
         p.fillRect(rect, scrim)
         if self._hover > 0.01 or self.isDown():
             lift = QColor(255, 255, 255, 28 if self.isDown() else int(round(18 * self._hover)))
@@ -640,8 +653,11 @@ class WallpaperTile(QPushButton):
         font.setPixelSize(11)
         font.setWeight(font.Weight.DemiBold)
         p.setFont(font)
+        text_rect = rect.adjusted(0, 0, 0, -4)
+        p.setPen(QColor(0, 0, 0, 180))
+        p.drawText(text_rect.translated(0, 1), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self.label_text)
         p.setPen(QColor("#F4F5F7"))
-        p.drawText(rect.adjusted(0, 0, 0, -4), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self.label_text)
+        p.drawText(text_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self.label_text)
         p.restore()
 
         border_col = _token_color(t["accent"]) if self.hasFocus() else _token_color(t["border_elevated"] if self._hover > 0.3 else t["border"])
@@ -1582,9 +1598,10 @@ class CleanComboBox(QComboBox):
 class Sparkline(QWidget):
     """A bounded history of actual measurements, without invented seed data."""
 
-    def __init__(self, color="#9CA3AF", max_samples=48, parent=None):
+    def __init__(self, color="#9CA3AF", max_samples=48, parent=None, fixed_range: tuple[float, float] | None = None):
         super().__init__(parent)
         self.color = QColor(color)
+        self.fixed_range = fixed_range
         self._samples = deque(maxlen=max(30, min(60, int(max_samples))))
         self.setMinimumSize(32, 16)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -1633,10 +1650,30 @@ class Sparkline(QWidget):
                 Qt.PenJoinStyle.RoundJoin,
             )
         )
-        low, high = min(self._samples), max(self._samples)
-        scale = max(abs(low), abs(high), 1)
-        low, high = low / scale, high / scale
-        span = high - low
+        if self.fixed_range is not None:
+            low, high = float(self.fixed_range[0]), float(self.fixed_range[1])
+            scale = 1.0
+            span = max(1e-9, high - low)
+            base_col = QColor(self.color)
+            base_col.setAlpha(30)
+            p.setPen(QPen(base_col, 1.0))
+            p.drawLine(QPointF(bounds.left(), bounds.bottom()), QPointF(bounds.right(), bounds.bottom()))
+            p.setPen(
+                QPen(
+                    self.color,
+                    1.5,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
+            clamped = [max(low, min(high, value)) for value in self._samples]
+        else:
+            low, high = min(self._samples), max(self._samples)
+            scale = max(abs(low), abs(high), 1)
+            low, high = low / scale, high / scale
+            span = high - low
+            clamped = list(self._samples)
         points = [
             QPointF(
                 bounds.left() + i * bounds.width() / max(1, self.sample_count - 1),
@@ -1644,7 +1681,7 @@ class Sparkline(QWidget):
                 if span == 0
                 else bounds.bottom() - ((value / scale - low) / span) * bounds.height(),
             )
-            for i, value in enumerate(self._samples)
+            for i, value in enumerate(clamped)
         ]
         if len(points) == 1:
             p.setBrush(self.color)
@@ -1662,10 +1699,13 @@ class Sparkline(QWidget):
         area.closeSubpath()
         fill = QLinearGradient(0, bounds.top(), 0, bounds.bottom())
         top, bottom = QColor(self.color), QColor(self.color)
-        top.setAlpha(40)
-        bottom.setAlpha(0)
+        top.setAlpha(64)
+        bottom.setAlpha(4)
         fill.setColorAt(0, top)
         fill.setColorAt(1, bottom)
         p.fillPath(area, fill)
         p.drawPath(line)
+        p.setBrush(self.color)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(points[-1], 2.0, 2.0)
         p.end()

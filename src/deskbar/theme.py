@@ -355,6 +355,15 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             border: 1px solid {t['pill_border']};
             border-radius: 7px;
         }}
+        QFrame[role="settingRow"] {{
+            background: transparent;
+            border: none;
+        }}
+        QFrame[role="settingRowDivided"] {{
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid {t['border_hairline']};
+        }}
         QFrame[role="divider"] {{
             background: {t['border']};
             border: none;
@@ -475,7 +484,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
             border: none;
             border-radius: 6px;
-            padding: 6px 10px;
+            padding: 0px;
             text-align: left;
             font-size: 12px;
             font-weight: 500;
@@ -488,6 +497,34 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QPushButton[role="cmdRow"]:pressed {{
             background: {t['pressed']};
+        }}
+        QLabel[role="cmdCategory"] {{
+            font-size: 10px;
+            font-weight: 600;
+            color: {t['muted']};
+            background: {t['subtle']};
+            border: 1px solid {t['border_hairline']};
+            border-radius: 4px;
+            padding: 1px 5px;
+        }}
+        QLabel[role="cmdAction"] {{
+            font-size: 12px;
+            font-weight: 500;
+            color: {t['text']};
+            background: transparent;
+        }}
+        QLabel[role="cmdShortcut"] {{
+            font-size: 10px;
+            font-weight: 500;
+            color: {t['muted']};
+            background: transparent;
+        }}
+        QLabel[role="cmdFooter"] {{
+            font-size: 10px;
+            color: {t['muted']};
+            border-top: 1px solid {t['border_hairline']};
+            padding: 4px 6px 1px 6px;
+            background: transparent;
         }}
         QPushButton[role="hotkeyPill"] {{
             background: {t['subtle']};
@@ -796,8 +833,8 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QComboBox {{
             background: {t['subtle']};
-            border: 1px solid {t['border']};
-            border-radius: 7px;
+            border: 1px solid {t['card_border']};
+            border-radius: 8px;
             padding: 5px 26px 5px 10px;
             min-height: 18px;
             font-size: 12px;
