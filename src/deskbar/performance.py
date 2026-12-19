@@ -419,14 +419,18 @@ def _filter_macos_partitions(partitions) -> list[tuple[str, str, str]]:
     seen_mounts: set[str] = set()
     for part in partitions:
         opts = (part.opts or "").lower()
+        opt_set = {o.strip() for o in opts.split(",") if o.strip()}
         mp = str(getattr(part, "mountpoint", "") or "")
-        if not mp or "cdrom" in opts:
+        if not mp or "cdrom" in opt_set:
             continue
         if mp.startswith(("/System/Volumes/", "/dev", "/private/")):
             continue
         if mp == "/":
             letter, label = "/", "Macintosh HD"
         elif mp.startswith("/Volumes/"):
+            # Skip mounted read-only .dmg installer images and hidden system volumes.
+            if "ro" in opt_set or "dontbrowse" in opt_set or "nobrowse" in opt_set:
+                continue
             vol_name = mp[len("/Volumes/"):].strip("/")
             if not vol_name or vol_name.lower() in _CLOUD_MOUNT_LABELS:
                 continue

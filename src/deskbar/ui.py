@@ -407,6 +407,11 @@ class DeskbarWindow(QMainWindow):
 
         initial_dark = bool(self.display_mgr.is_dark_mode()) if hasattr(self.display_mgr, "is_dark_mode") else is_windows_dark()
         self._apply_theme(initial_dark, self._accent)
+        if sys.platform == "darwin" and not preview:
+            try:
+                QGuiApplication.styleHints().colorSchemeChanged.connect(self._on_macos_color_scheme_changed)
+            except Exception:
+                pass
         self._setup_tray()
 
         QShortcut(QKeySequence("Escape"), self, activated=self._escape)
@@ -4586,7 +4591,10 @@ class DeskbarWindow(QMainWindow):
                     self._version_reset_timer.start()
                     return
                 try:
-                    subprocess.Popen([str(exe_path), "/CLOSEAPPLICATIONS"])
+                    if sys.platform == "darwin":
+                        subprocess.Popen(["open", str(exe_path)])
+                    else:
+                        subprocess.Popen([str(exe_path), "/CLOSEAPPLICATIONS"])
                 except OSError as exc:
                     self._notice(f"Could not launch installer: {exc}", True)
                     self._pending_update = None
@@ -4668,9 +4676,27 @@ class DeskbarWindow(QMainWindow):
         if not QDesktopServices.openUrl(QUrl(f"ms-settings:{page}")):
             self._notice("Windows Settings could not be opened", True)
 
+    def _on_macos_color_scheme_changed(self, scheme):
+        if self._closing:
+            return
+        if scheme == Qt.ColorScheme.Dark:
+            dark = True
+        elif scheme == Qt.ColorScheme.Light:
+            dark = False
+        else:
+            return
+        if dark != bool(self._dark):
+            self._apply_theme(dark, self._accent)
+            self._queue_backdrop()
+
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            if sys.platform == "darwin" and not self.isVisible():
+                self.position_near_tray()
             self.toggle_hud(animate=True)
+        elif reason == QSystemTrayIcon.ActivationReason.Context:
+            if sys.platform == "darwin" and getattr(self, "_tray_menu", None) is not None:
+                self._tray_menu.popup(QCursor.pos())
         elif reason == QSystemTrayIcon.ActivationReason.MiddleClick:
             self._mute()
 
@@ -4697,7 +4723,10 @@ class DeskbarWindow(QMainWindow):
         action = QAction("Quit Deskbar", self)
         action.triggered.connect(self._quit_app)
         menu.addAction(action)
-        self.tray.setContextMenu(menu)
+        self._tray_menu = menu
+        # On macOS, omitting setContextMenu lets left-click toggle Deskbar like Control Center.
+        if sys.platform != "darwin":
+            self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
         if not self.preview:
             self.tray.show()

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -81,7 +82,7 @@ class UpdaterTests(unittest.TestCase):
         resp.__enter__ = Mock(return_value=resp)
         resp.__exit__ = Mock(return_value=False)
         resp.read.return_value = payload
-        with patch("deskbar.updater.urllib.request.urlopen", return_value=resp):
+        with patch.object(sys, "platform", "win32"), patch("deskbar.updater.urllib.request.urlopen", return_value=resp):
             res = check_for_update("0.4.0", "owner/deskbar")
         self.assertEqual(res.status, "update_available")
         self.assertEqual(res.installer_name, "Deskbar-Setup-0.5.0.exe")
@@ -99,7 +100,7 @@ class UpdaterTests(unittest.TestCase):
             r.read = Mock(side_effect=chunks)
             return r
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "platform", "win32"):
             tmp_path = Path(tmp)
             with patch(
                 "deskbar.updater.urllib.request.urlopen",

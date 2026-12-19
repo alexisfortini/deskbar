@@ -154,7 +154,7 @@ if [[ "$SKIP_DMG" -eq 0 ]]; then
     xcrun stapler staple "$DMG_PATH"
   fi
   SUMS_PATH="$ROOT/dist/SHA256SUMS-macOS.txt"
-  shasum -a 256 "$DMG_PATH" > "$SUMS_PATH"
+  (cd "$ROOT/dist" && shasum -a 256 "$(basename "$DMG_PATH")") > "$SUMS_PATH"
   echo "7. Wrote checksums: $SUMS_PATH"
 fi
 

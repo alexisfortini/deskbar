@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import pathlib
+import platform
 import re
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -15,8 +17,13 @@ GITHUB_REPO_ENV = "DESKBAR_GITHUB_REPO"
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _VER_RE = re.compile(r"(\d+)")
 _INSTALLER_NAME_RE = re.compile(r"^Deskbar-Setup-[A-Za-z0-9._-]+\.exe$")
+_MACOS_INSTALLER_NAME_RE = re.compile(r"^Deskbar-[A-Za-z0-9._-]+-macOS-[A-Za-z0-9._-]+\.dmg$")
 _SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+[* ]?(.+?)\s*$")
 _MAX_INSTALLER_BYTES = 150 * 1024 * 1024
+
+
+def _active_installer_regex() -> re.Pattern[str]:
+    return _MACOS_INSTALLER_NAME_RE if sys.platform == "darwin" else _INSTALLER_NAME_RE
 
 
 @dataclass
@@ -83,6 +90,9 @@ def check_for_update(current_version: str, repo: str = "", timeout: float = 5.0)
         installer_url = ""
         installer_name = ""
         checksums_url = ""
+        mac_sums_url = ""
+        arch_hint = platform.machine().lower() if sys.platform == "darwin" else ""
+        installer_re = _active_installer_regex()
         for asset in payload.get("assets") or []:
             if not isinstance(asset, dict):
                 continue
@@ -90,11 +100,16 @@ def check_for_update(current_version: str, repo: str = "", timeout: float = 5.0)
             url = str(asset.get("browser_download_url") or "").strip()
             if not url.startswith("https://github.com/"):
                 continue
-            if _INSTALLER_NAME_RE.match(name) and not installer_url:
-                installer_url = url
-                installer_name = name
+            if installer_re.match(name):
+                if not installer_url or (arch_hint and arch_hint in name.lower() and arch_hint not in installer_name.lower()):
+                    installer_url = url
+                    installer_name = name
+            elif sys.platform == "darwin" and name.upper() == "SHA256SUMS-MACOS.TXT" and not mac_sums_url:
+                mac_sums_url = url
             elif name.upper() == "SHA256SUMS.TXT" and not checksums_url:
                 checksums_url = url
+        if sys.platform == "darwin" and mac_sums_url:
+            checksums_url = mac_sums_url
         return UpdateCheckResult(
             "update_available",
             latest_version=latest,
@@ -119,7 +134,7 @@ def parse_sha256sums(text: str) -> dict[str, str]:
         if not m:
             continue
         digest, raw_name = m.group(1).lower(), m.group(2).strip()
-        filename = pathlib.PureWindowsPath(raw_name.lstrip("./")).name
+        filename = pathlib.PurePosixPath(pathlib.PureWindowsPath(raw_name.lstrip("./")).name).name
         if filename:
             sums[filename] = digest
     return sums
@@ -149,7 +164,7 @@ def download_and_verify_installer(
     if (
         not result.installer_url.startswith("https://github.com/")
         or not result.checksums_url.startswith("https://github.com/")
-        or not _INSTALLER_NAME_RE.match(name)
+        or not _active_installer_regex().match(name)
     ):
         raise ValueError("Missing verified GitHub installer asset metadata")
 

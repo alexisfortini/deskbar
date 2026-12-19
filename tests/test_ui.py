@@ -4,6 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from copy import deepcopy
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
@@ -744,7 +745,8 @@ class UITests(unittest.TestCase):
              patch("deskbar.ui.QApplication.quit") as mock_quit:
             QTest.mouseClick(self.window.btn_version, Qt.MouseButton.LeftButton)
             self.settle()
-            mock_popen.assert_called_once_with([str(fake_exe), "/CLOSEAPPLICATIONS"])
+            expected_cmd = ["open", str(fake_exe)] if sys.platform == "darwin" else [str(fake_exe), "/CLOSEAPPLICATIONS"]
+            mock_popen.assert_called_once_with(expected_cmd)
             mock_shutdown.assert_called_once()
             mock_quit.assert_called_once()
 

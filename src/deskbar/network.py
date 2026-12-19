@@ -223,12 +223,46 @@ def _parse_macos_service_order(raw: str) -> tuple[list[str], dict[str, str]]:
     return order, dev_to_service
 
 
+def _parse_macos_ifconfig_speeds(raw: str) -> dict[str, int]:
+    """Parse wired link speeds (bps) from `ifconfig` media lines."""
+    speeds: dict[str, int] = {}
+    cur_dev = ""
+    for line in str(raw or "").splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            cur_dev = line.split(":", 1)[0].strip()
+        elif cur_dev and "media:" in line:
+            m = re.search(r"(\d+)(g)?base", line, re.IGNORECASE)
+            if m:
+                num = int(m.group(1))
+                mult = 1_000_000_000 if m.group(2) else 1_000_000
+                speeds[cur_dev] = num * mult
+    return speeds
+
+
+def _parse_macos_airport_tx_rate(raw: str) -> int:
+    """Parse the active Wi-Fi Transmit Rate (bps) from `system_profiler SPAirPortDataType`."""
+    in_current = False
+    for line in str(raw or "").splitlines():
+        s = line.strip()
+        if s.startswith("Current Network Information:"):
+            in_current = True
+            continue
+        if in_current:
+            m = re.match(r"Transmit Rate:\s*(\d+)", s, re.IGNORECASE)
+            if m:
+                return int(m.group(1)) * 1_000_000
+            if s.startswith("Other Local Wi-Fi Networks:"):
+                break
+    return 0
+
+
 def parse_macos_hardware_ports(
     raw: str,
     default_dev: str,
     if_stats: dict,
     active_devs: set[str] | None = None,
     dev_to_service: dict[str, str] | None = None,
+    link_speeds: dict[str, int] | None = None,
 ) -> tuple[list["Adapter"], dict[int, str]]:
     """Parse `networksetup -listallhardwareports` into (adapters, index->service_name)."""
     adapters: list[Adapter] = []
@@ -261,14 +295,20 @@ def parse_macos_hardware_ports(
                 connected = dev in active_devs
             else:
                 connected = bool(stat.isup) if stat is not None else False
-            speed_mbps = getattr(stat, "speed", 0) if stat is not None else 0
+            bps = 0
+            if connected and link_speeds and link_speeds.get(dev, 0) > 0:
+                bps = int(link_speeds[dev])
+            elif stat is not None:
+                speed_mbps = getattr(stat, "speed", 0)
+                if speed_mbps:
+                    bps = int(speed_mbps) * 1_000_000
             adapters.append(
                 Adapter(
                     index=idx,
                     name=dev,
                     kind=kind,
                     connected=connected,
-                    link_speed=format_link_speed(int(speed_mbps) * 1_000_000) if speed_mbps else "0 bps",
+                    link_speed=format_link_speed(bps) if bps > 0 else "0 bps",
                     default_route=connected and bool(default_dev) and dev == default_dev,
                 )
             )
@@ -283,6 +323,8 @@ class NetworkManager:
         self.adapters: list[Adapter] = []
         self._macos_service_names: dict[int, str] = {}
         self._macos_original_order: list[str] = []
+        self._macos_wifi_speed_bps: int = 0
+        self._macos_wifi_speed_at: float = -60.0
         self._last_scan = -60.0
         self._sample_time = time.monotonic()
         self._counters = psutil.net_io_counters(pernic=True, nowrap=True)
@@ -320,9 +362,11 @@ class NetworkManager:
         except Exception:
             pass
         active_devs: set[str] | None = None
+        link_speeds: dict[str, int] = {}
         try:
             if_out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=3).stdout
             active_devs = _parse_macos_ifconfig_active(if_out)
+            link_speeds = _parse_macos_ifconfig_speeds(if_out)
         except Exception:
             pass
         stats = psutil.net_if_stats()
@@ -332,7 +376,29 @@ class NetworkManager:
             stats,
             active_devs=active_devs,
             dev_to_service=dev_to_service,
+            link_speeds=link_speeds,
         )
+        wifi_active = [a for a in adapters if a.kind == "Wi-Fi" and a.connected]
+        if wifi_active:
+            now = time.monotonic()
+            if (now - self._macos_wifi_speed_at) >= 60.0:
+                try:
+                    ap_res = subprocess.run(
+                        ["system_profiler", "SPAirPortDataType"],
+                        capture_output=True,
+                        text=True,
+                        timeout=8,
+                    )
+                    if ap_res.returncode == 0:
+                        self._macos_wifi_speed_bps = _parse_macos_airport_tx_rate(ap_res.stdout)
+                except Exception:
+                    pass
+                self._macos_wifi_speed_at = now
+            if self._macos_wifi_speed_bps > 0:
+                speed_txt = format_link_speed(self._macos_wifi_speed_bps)
+                for a in wifi_active:
+                    if a.link_speed == "0 bps":
+                        a.link_speed = speed_txt
         self.adapters = adapters
         self._macos_service_names = services
         if not self._macos_original_order and order:

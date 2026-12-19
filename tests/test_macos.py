@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from deskbar import audio_bt, backdrop, display_power, macos_hotkey, network, performance, startup, system_cleaner, theme, wallpaper
+from deskbar import audio_bt, backdrop, display_power, macos_hotkey, network, performance, startup, system_cleaner, theme, updater, wallpaper
 
 ROOT = Path(__file__).resolve().parent.parent / "artifacts" / "test-tmp"
 ROOT.mkdir(parents=True, exist_ok=True)
@@ -195,9 +195,11 @@ class MacOSWallpaperStartupTests(unittest.TestCase):
 class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
     def test_filter_macos_partitions_and_cpu_name(self):
         parts = [
-            SimpleNamespace(mountpoint="/", opts="rw"),
+            SimpleNamespace(mountpoint="/", opts="ro,local,rootfs"),
             SimpleNamespace(mountpoint="/System/Volumes/VM", opts="rw"),
-            SimpleNamespace(mountpoint="/Volumes/Work SSD", opts="rw"),
+            SimpleNamespace(mountpoint="/Volumes/Work SSD", opts="rw,local"),
+            SimpleNamespace(mountpoint="/Volumes/Installer DMG", opts="ro,nosuid,local,quarantine"),
+            SimpleNamespace(mountpoint="/Volumes/HiddenVol", opts="rw,dontbrowse"),
             SimpleNamespace(mountpoint="/Volumes/Google Drive", opts="rw"),
             SimpleNamespace(mountpoint="/dev/disk1", opts="ro"),
         ]
@@ -416,6 +418,107 @@ class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
             with patch("deskbar.backdrop._apply_macos_backdrop", return_value=fake_res) as mock_mac:
                 self.assertEqual(backdrop.apply_backdrop(123, dark=True), fake_res)
                 mock_mac.assert_called_once_with(123, dark=True)
+
+    def test_macos_link_speeds_and_dmg_updater(self):
+        if_raw = (
+            "en5: flags=8863<UP,BROADCAST,RUNNING> mtu 1500\n"
+            "\tmedia: autoselect (1000baseT <full-duplex>)\n"
+            "\tstatus: active\n"
+            "en6: flags=8863<UP,BROADCAST,RUNNING> mtu 1500\n"
+            "\tmedia: autoselect (2500baseT <full-duplex>)\n"
+            "\tstatus: active\n"
+        )
+        self.assertEqual(network._parse_macos_ifconfig_speeds(if_raw), {"en5": 1_000_000_000, "en6": 2_500_000_000})
+
+        ap_raw = (
+            "          Status: Connected\n"
+            "          Current Network Information:\n"
+            "              PHY Mode: 802.11ac\n"
+            "              Transmit Rate: 650\n"
+            "          Other Local Wi-Fi Networks:\n"
+            "              Transmit Rate: 999\n"
+        )
+        self.assertEqual(network._parse_macos_airport_tx_rate(ap_raw), 650_000_000)
+
+        hw_raw = "Hardware Port: Wi-Fi\nDevice: en0\n"
+        adapters, _ = network.parse_macos_hardware_ports(
+            hw_raw,
+            "en0",
+            {"en0": SimpleNamespace(isup=True, speed=0)},
+            active_devs={"en0"},
+            dev_to_service={"en0": "Wi-Fi"},
+            link_speeds={"en0": 650_000_000},
+        )
+        self.assertEqual(adapters[0].link_speed, "650 Mbps")
+
+        fake_release = json.dumps(
+            {
+                "tag_name": "v9.0.0",
+                "html_url": "https://github.com/example/deskbar/releases/tag/v9.0.0",
+                "assets": [
+                    {
+                        "name": "Deskbar-Setup-9.0.0.exe",
+                        "browser_download_url": "https://github.com/example/deskbar/releases/download/v9.0.0/Deskbar-Setup-9.0.0.exe",
+                    },
+                    {
+                        "name": "Deskbar-9.0.0-macOS-arm64.dmg",
+                        "browser_download_url": "https://github.com/example/deskbar/releases/download/v9.0.0/Deskbar-9.0.0-macOS-arm64.dmg",
+                    },
+                    {
+                        "name": "SHA256SUMS-macOS.txt",
+                        "browser_download_url": "https://github.com/example/deskbar/releases/download/v9.0.0/SHA256SUMS-macOS.txt",
+                    },
+                ],
+            }
+        ).encode("utf-8")
+
+        class _Resp:
+            def __init__(self, body: bytes):
+                self._body = body
+            def read(self, *_args):
+                return self._body
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                return False
+
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("deskbar.updater.platform.machine", return_value="arm64"),
+            patch("deskbar.updater.urllib.request.urlopen", return_value=_Resp(fake_release)),
+        ):
+            res = updater.check_for_update("0.4.0", "example/deskbar")
+        self.assertEqual(res.status, "update_available")
+        self.assertEqual(res.installer_name, "Deskbar-9.0.0-macOS-arm64.dmg")
+        self.assertTrue(res.checksums_url.endswith("SHA256SUMS-macOS.txt"))
+        self.assertEqual(
+            updater.parse_sha256sums("a" * 64 + "  /Users/dev/Deskbar-9.0.0-macOS-arm64.dmg"),
+            {"Deskbar-9.0.0-macOS-arm64.dmg": "a" * 64},
+        )
+
+    def test_macos_tray_omits_context_menu_for_left_click_toggle(self):
+        from PySide6.QtWidgets import QApplication
+        from deskbar.config import AppConfig
+        from deskbar.rgb_engine import RGBEngine
+        from deskbar.ui import DeskbarWindow
+
+        _ = QApplication.instance() or QApplication([])
+        with patch.object(sys, "platform", "darwin"):
+            cfg = AppConfig()
+            win = DeskbarWindow(
+                cfg,
+                RGBEngine(cfg),
+                audio_bt.AudioBluetoothManager(),
+                display_power.DisplayPowerManager(),
+                system_cleaner.SystemCleaner(),
+                wallpaper.WallpaperManager(),
+                preview=True,
+            )
+            try:
+                self.assertIsNone(win.tray.contextMenu())
+                self.assertIsNotNone(win._tray_menu)
+            finally:
+                win.shutdown()
 
     def test_cleaner_non_windows_fast_path(self):
         with patch.object(sys, "platform", "darwin"):

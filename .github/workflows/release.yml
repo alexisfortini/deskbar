@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,11 +41,40 @@ jobs:
           } | Out-File -Encoding ascii SHA256SUMS.txt
           Pop-Location
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release (Windows)
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/Deskbar-Windows-x64.zip
             dist/Deskbar-Setup-*.exe
             dist/SHA256SUMS.txt
+          generate_release_notes: true
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: .venv/bin/python -B -m unittest discover -s tests -v
+
+      - name: Build standalone macOS .app and .dmg
+        run: ./scripts/build_macos.sh
+
+      - name: Publish GitHub Release (macOS)
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Deskbar-*-macOS-*.dmg
+            dist/SHA256SUMS-macOS.txt
           generate_release_notes: true
