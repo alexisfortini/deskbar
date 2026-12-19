@@ -50,7 +50,11 @@ def main() -> None:
     app.setApplicationName("Deskbar")
     app.setWindowIcon(create_tray_icon())
     app.setQuitOnLastWindowClosed(False)
-    log_dir = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Deskbar"
+    log_dir = (
+        Path.home() / "Library" / "Logs" / "Deskbar"
+        if sys.platform == "darwin"
+        else Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Deskbar"
+    )
     log_dir.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(log_dir / "deskbar.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(name)s: %(message)s")

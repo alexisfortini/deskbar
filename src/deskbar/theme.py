@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
-import os
 import sys
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
+import os
 
 ACCENT_PRESETS: dict[str, dict[str, dict[str, str]]] = {
     "blue": {
@@ -214,7 +217,20 @@ def tokens(dark: bool = False, accent: str = "blue", high_contrast: bool = False
 
 
 def is_windows_dark() -> bool:
-    """Return True when Windows AppsUseLightTheme is 0 (dark mode)."""
+    """Return True when the OS is configured for Dark mode (Windows or macOS)."""
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+
+            res = subprocess.run(
+                ["defaults", "read", "-g", "AppleInterfaceStyle"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            return res.returncode == 0 and res.stdout.strip().lower() == "dark"
+        except Exception:
+            return True
     if sys.platform != "win32":
         return True
     try:
@@ -251,8 +267,23 @@ def is_high_contrast() -> bool:
 
 
 def animations_enabled() -> bool:
-    """Return True when running interactively and Windows UI animations are enabled."""
-    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+    """Return True when running interactively and OS UI animations are enabled."""
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return False
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+
+            res = subprocess.run(
+                ["defaults", "read", "com.apple.universalaccess", "reduceMotion"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            return not (res.returncode == 0 and res.stdout.strip() == "1")
+        except Exception:
+            return True
+    if sys.platform != "win32":
         return False
     try:
         enabled = wintypes.BOOL(1)
@@ -277,9 +308,15 @@ def apply_tabular_figures(widget) -> None:
 
 def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = False) -> str:
     t = tokens(dark, accent, high_contrast=high_contrast)
+    if sys.platform == "darwin":
+        body_font = "'-apple-system', 'SF Pro Text', 'Helvetica Neue'"
+        display_font = "'-apple-system', 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue'"
+    else:
+        body_font = "'Segoe UI Variable Text', 'Segoe UI'"
+        display_font = "'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI'"
     return f"""
         QWidget {{
-            font-family: 'Segoe UI Variable Text', 'Segoe UI';
+            font-family: {body_font};
             font-size: 13px;
             color: {t['text']};
         }}
@@ -298,7 +335,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             border: none;
         }}
         QLabel[role="section"] {{
-            font-family: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI';
+            font-family: {display_font};
             font-size: 14px;
             font-weight: 600;
             letter-spacing: -0.2px;

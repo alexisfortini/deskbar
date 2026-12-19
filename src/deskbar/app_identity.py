@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import base64
 import ctypes
-from ctypes import wintypes
+import sys
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
 import logging
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 APP_USER_MODEL_ID = "Deskbar.App"
 APP_DISPLAY_NAME = "Deskbar"
@@ -130,7 +133,7 @@ def _set_property_store_strings(store_ptr: ctypes.c_void_p, values: dict[int, st
 
 
 def set_process_app_id(app_id: str = APP_USER_MODEL_ID) -> bool:
-    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return False
     try:
         fn = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
@@ -149,7 +152,7 @@ def apply_window_app_identity(
     display_name: str = APP_DISPLAY_NAME,
     icon_resource: str | None = None,
 ) -> bool:
-    if not hwnd or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+    if sys.platform != "win32" or not hwnd or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         return False
     exe = launcher_exe_path()
     if relaunch_command is None and exe.exists():

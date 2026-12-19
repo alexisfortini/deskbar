@@ -4,7 +4,9 @@ import ctypes
 import gc
 import math
 import pathlib
+import subprocess
 import sys
+import time
 from typing import List, Tuple
 
 from .rgb_engine import sample_palette
@@ -17,11 +19,42 @@ SPIF_SENDWININICHANGE = 0x02
 WALLPAPER_DIR = pathlib.Path.home() / ".deskbar_wallpapers"
 
 
+def _apply_macos_wallpaper(path: pathlib.Path) -> bool:
+    script = (
+        "on run argv\n"
+        "  set imgFile to POSIX file (item 1 of argv)\n"
+        '  tell application "System Events"\n'
+        "    tell every desktop to set picture to imgFile\n"
+        "  end tell\n"
+        "end run"
+    )
+    try:
+        res = subprocess.run(
+            ["osascript", "-e", script, str(path)],
+            capture_output=True,
+            timeout=10,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 class WallpaperManager:
     """Zero-RAM 4K procedural and custom wallpaper manager."""
 
     def get_current_wallpaper(self) -> str:
-        """Return the current Windows desktop wallpaper path without allocating images."""
+        """Return the current desktop wallpaper path without allocating images."""
+        if sys.platform == "darwin":
+            try:
+                res = subprocess.run(
+                    ["osascript", "-e", 'tell application "System Events" to get picture of desktop 1'],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                return res.stdout.strip() if res.returncode == 0 else ""
+            except Exception:
+                return ""
         if sys.platform != "win32":
             return ""
         try:
@@ -39,8 +72,10 @@ class WallpaperManager:
             return ""
 
     def restore_wallpaper(self, image_path: pathlib.Path | str) -> bool:
-        """Restore a previous wallpaper directly when Windows supports its format natively."""
+        """Restore a previous wallpaper directly when the OS supports its format natively."""
         source = pathlib.Path(image_path).resolve(strict=True)
+        if sys.platform == "darwin":
+            return _apply_macos_wallpaper(source)
         if source.suffix.lower() in {".bmp", ".jpg", ".jpeg", ".png"}:
             ctypes.windll.user32.SystemParametersInfoW.argtypes = [
                 ctypes.c_uint,
@@ -63,6 +98,17 @@ class WallpaperManager:
 
         source = pathlib.Path(image_path).resolve(strict=True)
         WALLPAPER_DIR.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "darwin":
+            # Write a fresh timestamped PNG so macOS refreshes instead of serving a cached path.
+            for old in WALLPAPER_DIR.glob("deskbar_custom_*.png"):
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+            out = WALLPAPER_DIR / f"deskbar_custom_{int(time.time() * 1000)}.png"
+            with Image.open(source) as image:
+                image.convert("RGB").save(out, "PNG")
+            return _apply_macos_wallpaper(out)
         # Decode formats such as WebP and write a Windows-supported BMP.
         p = str(WALLPAPER_DIR / "deskbar_custom.bmp")
         with Image.open(source) as image:

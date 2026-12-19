@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import json
@@ -14,11 +13,17 @@ import sys
 import threading
 import time
 from typing import List, Optional
-import winreg
 
-import comtypes
-import comtypes.client
-from comtypes import COMMETHOD, GUID, IUnknown
+if sys.platform == "win32":
+    from ctypes import wintypes
+    import winreg
+    import comtypes
+    import comtypes.client
+    from comtypes import COMMETHOD, GUID, IUnknown
+else:
+    wintypes = None  # type: ignore[assignment]
+    winreg = None  # type: ignore[assignment]
+    comtypes = None  # type: ignore[assignment]
 import psutil
 
 from .network import powershell
@@ -26,10 +31,15 @@ from .network import powershell
 _CLOUD_MOUNT_LABELS = {"google drive", "onedrive", "icloud drive", "dropbox"}
 _CLOUD_PROCESSES = {
     "onedrive.exe": "OneDrive",
+    "onedrive": "OneDrive",
     "googledrivefs.exe": "Google Drive",
+    "google drive": "Google Drive",
     "iclouddrive.exe": "iCloud Drive",
+    "bird": "iCloud Drive",
     "dropbox.exe": "Dropbox",
+    "dropbox": "Dropbox",
     "syncthing.exe": "Syncthing",
+    "syncthing": "Syncthing",
 }
 _SYNC_TASK_RE = re.compile(r"(sync|backup|mirror|freefilesync|robocopy|rclone|restic|borg)", re.IGNORECASE)
 _SYNC_EXCLUDE_RE = re.compile(r"^(onedrive|nvdriver|deskbar|desktopcontrolcenter)", re.IGNORECASE)
@@ -118,6 +128,7 @@ class DriveStats:
     total_gb: float
     free_gb: float
     percent: int
+    mountpoint: str = ""
 
 
 @dataclass
@@ -263,72 +274,89 @@ def friendly_task_name(name: str) -> str:
     return cleaned or "Sync task"
 
 
-class _NvmlUtilization(ctypes.Structure):
-    _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
+if sys.platform == "win32":
+    class _NvmlUtilization(ctypes.Structure):
+        _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
 
 
-class _NvmlMemory(ctypes.Structure):
-    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+    class _NvmlMemory(ctypes.Structure):
+        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
 
 
-class _DxgiLuid(ctypes.Structure):
-    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+    class _DxgiLuid(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
 
 
-class _DxgiAdapterDesc1(ctypes.Structure):
-    _fields_ = [
-        ("Description", ctypes.c_wchar * 128),
-        ("VendorId", ctypes.c_uint),
-        ("DeviceId", ctypes.c_uint),
-        ("SubSysId", ctypes.c_uint),
-        ("Revision", ctypes.c_uint),
-        ("DedicatedVideoMemory", ctypes.c_size_t),
-        ("DedicatedSystemMemory", ctypes.c_size_t),
-        ("SharedSystemMemory", ctypes.c_size_t),
-        ("AdapterLuid", _DxgiLuid),
-        ("Flags", ctypes.c_uint),
-    ]
+    class _DxgiAdapterDesc1(ctypes.Structure):
+        _fields_ = [
+            ("Description", ctypes.c_wchar * 128),
+            ("VendorId", ctypes.c_uint),
+            ("DeviceId", ctypes.c_uint),
+            ("SubSysId", ctypes.c_uint),
+            ("Revision", ctypes.c_uint),
+            ("DedicatedVideoMemory", ctypes.c_size_t),
+            ("DedicatedSystemMemory", ctypes.c_size_t),
+            ("SharedSystemMemory", ctypes.c_size_t),
+            ("AdapterLuid", _DxgiLuid),
+            ("Flags", ctypes.c_uint),
+        ]
 
 
-class _IDXGIAdapter1(IUnknown):
-    _iid_ = GUID("{29038f61-3839-4626-91fd-086879011a05}")
-    _methods_ = [
-        COMMETHOD([], ctypes.HRESULT, "SetPrivateData"),
-        COMMETHOD([], ctypes.HRESULT, "SetPrivateDataInterface"),
-        COMMETHOD([], ctypes.HRESULT, "GetPrivateData"),
-        COMMETHOD([], ctypes.HRESULT, "GetParent"),
-        COMMETHOD([], ctypes.HRESULT, "EnumOutputs"),
-        COMMETHOD([], ctypes.HRESULT, "GetDesc"),
-        COMMETHOD([], ctypes.HRESULT, "CheckInterfaceSupport"),
-        COMMETHOD([], ctypes.HRESULT, "GetDesc1", (["out"], ctypes.POINTER(_DxgiAdapterDesc1), "pDesc")),
-    ]
+    class _IDXGIAdapter1(IUnknown):
+        _iid_ = GUID("{29038f61-3839-4626-91fd-086879011a05}")
+        _methods_ = [
+            COMMETHOD([], ctypes.HRESULT, "SetPrivateData"),
+            COMMETHOD([], ctypes.HRESULT, "SetPrivateDataInterface"),
+            COMMETHOD([], ctypes.HRESULT, "GetPrivateData"),
+            COMMETHOD([], ctypes.HRESULT, "GetParent"),
+            COMMETHOD([], ctypes.HRESULT, "EnumOutputs"),
+            COMMETHOD([], ctypes.HRESULT, "GetDesc"),
+            COMMETHOD([], ctypes.HRESULT, "CheckInterfaceSupport"),
+            COMMETHOD([], ctypes.HRESULT, "GetDesc1", (["out"], ctypes.POINTER(_DxgiAdapterDesc1), "pDesc")),
+        ]
 
 
-class _IDXGIFactory1(IUnknown):
-    _iid_ = GUID("{770aae78-f26f-4dba-a829-253c83d1b387}")
-    _methods_ = [
-        COMMETHOD([], ctypes.HRESULT, "SetPrivateData"),
-        COMMETHOD([], ctypes.HRESULT, "SetPrivateDataInterface"),
-        COMMETHOD([], ctypes.HRESULT, "GetPrivateData"),
-        COMMETHOD([], ctypes.HRESULT, "GetParent"),
-        COMMETHOD([], ctypes.HRESULT, "EnumAdapters"),
-        COMMETHOD([], ctypes.HRESULT, "MakeWindowAssociation"),
-        COMMETHOD([], ctypes.HRESULT, "GetWindowAssociation"),
-        COMMETHOD([], ctypes.HRESULT, "CreateSwapChain"),
-        COMMETHOD([], ctypes.HRESULT, "CreateSoftwareAdapter"),
-        COMMETHOD([], ctypes.HRESULT, "EnumAdapters1", (["in"], ctypes.c_uint, "Adapter"), (["out"], ctypes.POINTER(ctypes.POINTER(_IDXGIAdapter1)), "ppAdapter")),
-    ]
+    class _IDXGIFactory1(IUnknown):
+        _iid_ = GUID("{770aae78-f26f-4dba-a829-253c83d1b387}")
+        _methods_ = [
+            COMMETHOD([], ctypes.HRESULT, "SetPrivateData"),
+            COMMETHOD([], ctypes.HRESULT, "SetPrivateDataInterface"),
+            COMMETHOD([], ctypes.HRESULT, "GetPrivateData"),
+            COMMETHOD([], ctypes.HRESULT, "GetParent"),
+            COMMETHOD([], ctypes.HRESULT, "EnumAdapters"),
+            COMMETHOD([], ctypes.HRESULT, "MakeWindowAssociation"),
+            COMMETHOD([], ctypes.HRESULT, "GetWindowAssociation"),
+            COMMETHOD([], ctypes.HRESULT, "CreateSwapChain"),
+            COMMETHOD([], ctypes.HRESULT, "CreateSoftwareAdapter"),
+            COMMETHOD([], ctypes.HRESULT, "EnumAdapters1", (["in"], ctypes.c_uint, "Adapter"), (["out"], ctypes.POINTER(ctypes.POINTER(_IDXGIAdapter1)), "ppAdapter")),
+        ]
 
 
-class _PdhFmtCounterValue(ctypes.Structure):
-    _fields_ = [("CStatus", wintypes.DWORD), ("doubleValue", ctypes.c_double)]
+    class _PdhFmtCounterValue(ctypes.Structure):
+        _fields_ = [("CStatus", wintypes.DWORD), ("doubleValue", ctypes.c_double)]
 
 
-class _PdhFmtCounterItemW(ctypes.Structure):
-    _fields_ = [("szName", ctypes.c_wchar_p), ("FmtValue", _PdhFmtCounterValue)]
+    class _PdhFmtCounterItemW(ctypes.Structure):
+        _fields_ = [("szName", ctypes.c_wchar_p), ("FmtValue", _PdhFmtCounterValue)]
 
 
 def _read_cpu_name() -> str:
+    if sys.platform == "darwin":
+        try:
+            res = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            name = res.stdout.strip()
+            if name:
+                return re.sub(r"\s+", " ", name)
+        except Exception:
+            pass
+        return "Apple Silicon"
+    if sys.platform != "win32":
+        return "CPU"
     try:
         with winreg.OpenKey(
             winreg.HKEY_LOCAL_MACHINE,
@@ -344,6 +372,8 @@ def _read_cpu_name() -> str:
 
 
 def _volume_label(mountpoint: str) -> str:
+    if sys.platform != "win32":
+        return ""
     try:
         buf = ctypes.create_unicode_buffer(261)
         fs = ctypes.create_unicode_buffer(261)
@@ -353,6 +383,33 @@ def _volume_label(mountpoint: str) -> str:
         return buf.value.strip() if ok else ""
     except Exception:
         return ""
+
+
+def _filter_macos_partitions(partitions) -> list[tuple[str, str, str]]:
+    """Filter psutil partitions on macOS into (letter, label, mountpoint) tuples."""
+    selected: list[tuple[str, str, str]] = []
+    seen_mounts: set[str] = set()
+    for part in partitions:
+        opts = (part.opts or "").lower()
+        mp = str(getattr(part, "mountpoint", "") or "")
+        if not mp or "cdrom" in opts:
+            continue
+        if mp.startswith(("/System/Volumes/", "/dev", "/private/")):
+            continue
+        if mp == "/":
+            letter, label = "/", "Macintosh HD"
+        elif mp.startswith("/Volumes/"):
+            vol_name = mp[len("/Volumes/"):].strip("/")
+            if not vol_name or vol_name.lower() in _CLOUD_MOUNT_LABELS:
+                continue
+            letter, label = vol_name, vol_name
+        else:
+            continue
+        if mp in seen_mounts:
+            continue
+        seen_mounts.add(mp)
+        selected.append((letter, label, mp))
+    return selected
 
 
 class PerformanceMonitor:
@@ -521,6 +578,8 @@ class PerformanceMonitor:
             return None
 
     def _read_gpu(self) -> Optional[GpuStats]:
+        if sys.platform != "win32":
+            return None
         with self._gpu_lock:
             gpu = self._read_gpu_nvml()
             if gpu is not None:
@@ -547,6 +606,26 @@ class PerformanceMonitor:
 
     def _read_drives(self) -> List[DriveStats]:
         drives: List[DriveStats] = []
+        if sys.platform == "darwin":
+            for letter, label, mp in _filter_macos_partitions(psutil.disk_partitions(all=False)):
+                try:
+                    usage = psutil.disk_usage(mp)
+                except OSError:
+                    continue
+                if usage.total <= 0:
+                    continue
+                drives.append(
+                    DriveStats(
+                        letter=letter,
+                        label=label,
+                        used_gb=usage.used / (1024.0**3),
+                        total_gb=usage.total / (1024.0**3),
+                        free_gb=usage.free / (1024.0**3),
+                        percent=max(0, min(100, int(round(usage.percent)))),
+                        mountpoint=mp,
+                    )
+                )
+            return drives
         seen_letters: set[str] = set()
         for part in psutil.disk_partitions(all=False):
             opts = (part.opts or "").lower()
@@ -756,6 +835,8 @@ class PerformanceMonitor:
         return tasks
 
     def _read_sync_tasks(self, force: bool = False) -> List[SyncTaskInfo]:
+        if sys.platform != "win32":
+            return []
         now = time.monotonic()
         ttl = 4.0 if any(t.is_running for t in self._sync_tasks) else 60.0
         if not force and (now - self._last_sync_scan) < ttl:
@@ -806,6 +887,8 @@ class PerformanceMonitor:
         )
 
     def run_sync_task(self, task_name: str) -> bool:
+        if sys.platform != "win32":
+            return False
         if task_name not in {t.name for t in self._sync_tasks}:
             raise ValueError(f"Unknown sync task: {task_name}")
         res = subprocess.run(

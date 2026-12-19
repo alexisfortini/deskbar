@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
 import re
 import subprocess
 import sys
 import threading
 import time
 import warnings
-import winreg
 from dataclasses import dataclass
 from typing import Optional
 
-import comtypes
+if sys.platform == "win32":
+    from ctypes import wintypes
+    import winreg
+    import comtypes
+else:
+    wintypes = None  # type: ignore[assignment]
+    winreg = None  # type: ignore[assignment]
+    comtypes = None  # type: ignore[assignment]
 import psutil
 
 sbc = None
@@ -114,118 +119,119 @@ def compute_dpi_scale_relative(target_percent: int, min_rel: int, max_rel: int) 
     return int(target_idx - rec_idx)
 
 
-class _LUID(ctypes.Structure):
-    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+if sys.platform == "win32":
+    class _LUID(ctypes.Structure):
+        _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
 
 
-class _POINTL(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    class _POINTL(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
 
-class _DISPLAYCONFIG_RATIONAL(ctypes.Structure):
-    _fields_ = [("Numerator", ctypes.c_uint32), ("Denominator", ctypes.c_uint32)]
+    class _DISPLAYCONFIG_RATIONAL(ctypes.Structure):
+        _fields_ = [("Numerator", ctypes.c_uint32), ("Denominator", ctypes.c_uint32)]
 
 
-class _DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
-    _fields_ = [
-        ("adapterId", _LUID),
-        ("id", ctypes.c_uint32),
-        ("modeInfoIdx", ctypes.c_uint32),
-        ("statusFlags", ctypes.c_uint32),
-    ]
+    class _DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
+        _fields_ = [
+            ("adapterId", _LUID),
+            ("id", ctypes.c_uint32),
+            ("modeInfoIdx", ctypes.c_uint32),
+            ("statusFlags", ctypes.c_uint32),
+        ]
 
 
-class _DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
-    _fields_ = [
-        ("adapterId", _LUID),
-        ("id", ctypes.c_uint32),
-        ("modeInfoIdx", ctypes.c_uint32),
-        ("outputTechnology", ctypes.c_uint32),
-        ("rotation", ctypes.c_uint32),
-        ("scaling", ctypes.c_uint32),
-        ("refreshRate", _DISPLAYCONFIG_RATIONAL),
-        ("scanLineOrdering", ctypes.c_uint32),
-        ("targetAvailable", wintypes.BOOL),
-        ("statusFlags", ctypes.c_uint32),
-    ]
+    class _DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
+        _fields_ = [
+            ("adapterId", _LUID),
+            ("id", ctypes.c_uint32),
+            ("modeInfoIdx", ctypes.c_uint32),
+            ("outputTechnology", ctypes.c_uint32),
+            ("rotation", ctypes.c_uint32),
+            ("scaling", ctypes.c_uint32),
+            ("refreshRate", _DISPLAYCONFIG_RATIONAL),
+            ("scanLineOrdering", ctypes.c_uint32),
+            ("targetAvailable", wintypes.BOOL),
+            ("statusFlags", ctypes.c_uint32),
+        ]
 
 
-class _DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
-    _fields_ = [
-        ("sourceInfo", _DISPLAYCONFIG_PATH_SOURCE_INFO),
-        ("targetInfo", _DISPLAYCONFIG_PATH_TARGET_INFO),
-        ("flags", ctypes.c_uint32),
-    ]
+    class _DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
+        _fields_ = [
+            ("sourceInfo", _DISPLAYCONFIG_PATH_SOURCE_INFO),
+            ("targetInfo", _DISPLAYCONFIG_PATH_TARGET_INFO),
+            ("flags", ctypes.c_uint32),
+        ]
 
 
-class _DISPLAYCONFIG_SOURCE_MODE(ctypes.Structure):
-    _fields_ = [
-        ("width", ctypes.c_uint32),
-        ("height", ctypes.c_uint32),
-        ("pixelFormat", ctypes.c_uint32),
-        ("position", _POINTL),
-    ]
+    class _DISPLAYCONFIG_SOURCE_MODE(ctypes.Structure):
+        _fields_ = [
+            ("width", ctypes.c_uint32),
+            ("height", ctypes.c_uint32),
+            ("pixelFormat", ctypes.c_uint32),
+            ("position", _POINTL),
+        ]
 
 
-class _DISPLAYCONFIG_MODE_INFO_UNION(ctypes.Union):
-    _fields_ = [
-        ("sourceMode", _DISPLAYCONFIG_SOURCE_MODE),
-        ("padding", ctypes.c_byte * 48),
-    ]
+    class _DISPLAYCONFIG_MODE_INFO_UNION(ctypes.Union):
+        _fields_ = [
+            ("sourceMode", _DISPLAYCONFIG_SOURCE_MODE),
+            ("padding", ctypes.c_byte * 48),
+        ]
 
 
-class _DISPLAYCONFIG_MODE_INFO(ctypes.Structure):
-    _fields_ = [
-        ("infoType", ctypes.c_uint32),
-        ("id", ctypes.c_uint32),
-        ("adapterId", _LUID),
-        ("u", _DISPLAYCONFIG_MODE_INFO_UNION),
-    ]
+    class _DISPLAYCONFIG_MODE_INFO(ctypes.Structure):
+        _fields_ = [
+            ("infoType", ctypes.c_uint32),
+            ("id", ctypes.c_uint32),
+            ("adapterId", _LUID),
+            ("u", _DISPLAYCONFIG_MODE_INFO_UNION),
+        ]
 
 
-class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
-    _fields_ = [
-        ("type", ctypes.c_int32),
-        ("size", ctypes.c_uint32),
-        ("adapterId", _LUID),
-        ("id", ctypes.c_uint32),
-    ]
+    class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
+        _fields_ = [
+            ("type", ctypes.c_int32),
+            ("size", ctypes.c_uint32),
+            ("adapterId", _LUID),
+            ("id", ctypes.c_uint32),
+        ]
 
 
-class _DISPLAYCONFIG_SOURCE_DEVICE_NAME(ctypes.Structure):
-    _fields_ = [
-        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("viewGdiDeviceName", ctypes.c_wchar * 32),
-    ]
+    class _DISPLAYCONFIG_SOURCE_DEVICE_NAME(ctypes.Structure):
+        _fields_ = [
+            ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+            ("viewGdiDeviceName", ctypes.c_wchar * 32),
+        ]
 
 
-class _DISPLAYCONFIG_TARGET_DEVICE_NAME(ctypes.Structure):
-    _fields_ = [
-        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("flags", ctypes.c_uint32),
-        ("outputTechnology", ctypes.c_uint32),
-        ("edidManufactureId", ctypes.c_uint16),
-        ("edidProductCodeId", ctypes.c_uint16),
-        ("connectorInstance", ctypes.c_uint32),
-        ("monitorFriendlyDeviceName", ctypes.c_wchar * 64),
-        ("monitorDevicePath", ctypes.c_wchar * 128),
-    ]
+    class _DISPLAYCONFIG_TARGET_DEVICE_NAME(ctypes.Structure):
+        _fields_ = [
+            ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+            ("flags", ctypes.c_uint32),
+            ("outputTechnology", ctypes.c_uint32),
+            ("edidManufactureId", ctypes.c_uint16),
+            ("edidProductCodeId", ctypes.c_uint16),
+            ("connectorInstance", ctypes.c_uint32),
+            ("monitorFriendlyDeviceName", ctypes.c_wchar * 64),
+            ("monitorDevicePath", ctypes.c_wchar * 128),
+        ]
 
 
-class _DISPLAYCONFIG_GET_DPI_SCALE(ctypes.Structure):
-    _fields_ = [
-        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("minScaleRel", ctypes.c_int32),
-        ("curScaleRel", ctypes.c_int32),
-        ("maxScaleRel", ctypes.c_int32),
-    ]
+    class _DISPLAYCONFIG_GET_DPI_SCALE(ctypes.Structure):
+        _fields_ = [
+            ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+            ("minScaleRel", ctypes.c_int32),
+            ("curScaleRel", ctypes.c_int32),
+            ("maxScaleRel", ctypes.c_int32),
+        ]
 
 
-class _DISPLAYCONFIG_SET_DPI_SCALE(ctypes.Structure):
-    _fields_ = [
-        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("scaleRel", ctypes.c_int32),
-    ]
+    class _DISPLAYCONFIG_SET_DPI_SCALE(ctypes.Structure):
+        _fields_ = [
+            ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+            ("scaleRel", ctypes.c_int32),
+        ]
 
 
 def _ccd_user32():
@@ -475,29 +481,30 @@ def parse_vcp_inputs(caps_str: str) -> tuple[MonitorInput, ...]:
     return tuple(parsed)
 
 
-class _PHYSICAL_MONITOR(ctypes.Structure):
-    _fields_ = [("hPhysicalMonitor", wintypes.HANDLE), ("szPhysicalMonitorDescription", ctypes.c_wchar * 128)]
+if sys.platform == "win32":
+    class _PHYSICAL_MONITOR(ctypes.Structure):
+        _fields_ = [("hPhysicalMonitor", wintypes.HANDLE), ("szPhysicalMonitorDescription", ctypes.c_wchar * 128)]
 
 
-class _MONITORINFOEXW(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.DWORD),
-        ("rcMonitor", wintypes.RECT),
-        ("rcWork", wintypes.RECT),
-        ("dwFlags", wintypes.DWORD),
-        ("szDevice", ctypes.c_wchar * 32),
-    ]
+    class _MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+            ("szDevice", ctypes.c_wchar * 32),
+        ]
 
 
-class _DISPLAY_DEVICEW(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD),
-        ("DeviceName", ctypes.c_wchar * 32),
-        ("DeviceString", ctypes.c_wchar * 128),
-        ("StateFlags", wintypes.DWORD),
-        ("DeviceID", ctypes.c_wchar * 128),
-        ("DeviceKey", ctypes.c_wchar * 128),
-    ]
+    class _DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("DeviceName", ctypes.c_wchar * 32),
+            ("DeviceString", ctypes.c_wchar * 128),
+            ("StateFlags", wintypes.DWORD),
+            ("DeviceID", ctypes.c_wchar * 128),
+            ("DeviceKey", ctypes.c_wchar * 128),
+        ]
 
 
 def _with_dxva2_monitors(callback) -> None:
@@ -684,12 +691,14 @@ class DisplayPowerManager:
         self._monitors: list[MonitorInfo] = []
         self._display_scales: list[DisplayScaleInfo] = []
         self._monitor_count: int = 0
+        self._caffeinate_proc: Optional[subprocess.Popen] = None
         self.caffeine_active = False
         self.brightness_available = False
         self.last_error = ""
 
-        # Probe initial brightness in background
-        threading.Thread(target=self._init_brightness, daemon=True).start()
+        # Probe initial brightness in background on Windows
+        if sys.platform == "win32":
+            threading.Thread(target=self._init_brightness, daemon=True).start()
 
     def _probe_methods(self) -> list[str]:
         if sys.platform == "win32":
@@ -884,6 +893,8 @@ class DisplayPowerManager:
         return merged
 
     def list_monitors(self) -> list[MonitorInfo]:
+        if sys.platform != "win32":
+            return []
         scales = _native_ccd_probe()
         with self._brightness_lock:
             self._display_scales = list(scales)
@@ -1080,6 +1091,12 @@ class DisplayPowerManager:
         """Turns off all displays after a 650ms grace period so mouse release doesn't wake them."""
 
         time.sleep(0.65)
+        if sys.platform == "darwin":
+            try:
+                res = subprocess.run(["pmset", "displaysleepnow"], capture_output=True, timeout=5)
+                return res.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
         send = ctypes.windll.user32.SendMessageTimeoutW
         send.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t, wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
         send.restype = ctypes.c_ssize_t
@@ -1090,10 +1107,37 @@ class DisplayPowerManager:
         """Puts the PC into sleep state."""
 
         time.sleep(0.4)
+        if sys.platform == "darwin":
+            try:
+                res = subprocess.run(["pmset", "sleepnow"], capture_output=True, timeout=5)
+                return res.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return False
         return bool(ctypes.windll.powrprof.SetSuspendState(0, 0, 0))
 
     def set_caffeine(self, enabled: bool) -> bool:
-        """Prevents Windows from sleeping or turning off the display while active."""
+        """Prevents the OS from sleeping or turning off the display while active."""
+        if sys.platform == "darwin":
+            try:
+                if enabled:
+                    proc = self._caffeinate_proc
+                    if proc is None or proc.poll() is not None:
+                        self._caffeinate_proc = subprocess.Popen(["caffeinate", "-di"])
+                    self.caffeine_active = True
+                    return True
+                proc = self._caffeinate_proc
+                self._caffeinate_proc = None
+                if proc is not None and proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                self.caffeine_active = False
+                return True
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.last_error = f"Could not toggle caffeinate: {exc}"
+                return False
         flags = ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED if enabled else ES_CONTINUOUS
         set_state = ctypes.windll.kernel32.SetThreadExecutionState
         set_state.argtypes = [wintypes.DWORD]
@@ -1105,6 +1149,8 @@ class DisplayPowerManager:
 
     def set_sleep_timeout_minutes(self, minutes: int) -> bool:
         """Sets AC display and system sleep timeouts via powercfg (0 = Never)."""
+        if sys.platform != "win32":
+            return False
         disp_min = 0 if minutes <= 0 else max(5, minutes // 2)
         sys_min = max(0, minutes)
 
@@ -1117,6 +1163,17 @@ class DisplayPowerManager:
             return False
 
     def is_dark_mode(self) -> bool:
+        if sys.platform == "darwin":
+            try:
+                res = subprocess.run(
+                    ["defaults", "read", "-g", "AppleInterfaceStyle"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                )
+                return res.returncode == 0 and res.stdout.strip().lower() == "dark"
+            except Exception:
+                return True
         try:
             key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
@@ -1126,6 +1183,21 @@ class DisplayPowerManager:
             return True
 
     def set_dark_mode(self, dark: bool) -> bool:
+        if sys.platform == "darwin":
+            val = "true" if dark else "false"
+            try:
+                res = subprocess.run(
+                    [
+                        "osascript",
+                        "-e",
+                        f'tell application "System Events" to tell appearance preferences to set dark mode to {val}',
+                    ],
+                    capture_output=True,
+                    timeout=5,
+                )
+                return res.returncode == 0
+            except Exception:
+                return False
         try:
             light_val = 0 if dark else 1
             key_path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"

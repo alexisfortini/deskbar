@@ -5,8 +5,12 @@ import ctypes
 import os
 import pathlib
 import subprocess
+import sys
 import time
-from ctypes import wintypes
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
 from dataclasses import dataclass
 from typing import List, Tuple
 
@@ -100,6 +104,8 @@ class SystemCleaner:
 
     def installed_vendors(self) -> tuple[bool, bool]:
         """Return (razer_installed, msi_installed) on the host PC, cached briefly."""
+        if sys.platform != "win32":
+            return (False, False)
         now = time.monotonic()
         if self._vendor_cache is not None and (now - self._vendor_cache_at) < 60.0:
             return self._vendor_cache
@@ -124,6 +130,19 @@ class SystemCleaner:
         return res
 
     def get_bloatware_stats(self) -> BloatwareStats:
+        if sys.platform != "win32":
+            vm = psutil.virtual_memory()
+            return BloatwareStats(
+                razer_count=0,
+                razer_mb=0.0,
+                msi_count=0,
+                msi_mb=0.0,
+                total_sys_ram_pct=vm.percent,
+                total_sys_used_gb=round(vm.used / (1024**3), 1),
+                total_sys_gb=round(vm.total / (1024**3), 1),
+                razer_installed=False,
+                msi_installed=False,
+            )
         razer_count = 0
         razer_bytes = 0
         msi_count = 0
@@ -157,6 +176,8 @@ class SystemCleaner:
 
     def kill_bloatware(self, include_razer: bool = True, include_msi: bool = True) -> Tuple[int, float]:
         """Terminates matching bloatware processes and returns (killed_count, freed_mb)."""
+        if sys.platform != "win32":
+            return 0, 0.0
         killed = 0
         freed_bytes = 0
         target_names: set[str] = set()
@@ -193,6 +214,8 @@ class SystemCleaner:
 
     def stop_vendor_with_services(self, include_razer: bool = True, include_msi: bool = True) -> Tuple[int, float]:
         """Stop matching processes and request UAC service stop when lighting services stay active."""
+        if sys.platform != "win32":
+            return 0, 0.0
         killed, freed_mb = self.kill_bloatware(include_razer, include_msi)
         target_services: list[str] = []
         if include_razer:
@@ -242,6 +265,8 @@ class SystemCleaner:
 
     def optimize_ram(self) -> float:
         """Trim this application's working set without evicting other apps' memory."""
+        if sys.platform != "win32":
+            return 0.0
         process = psutil.Process()
         vm_before = process.memory_info().rss
         kernel32 = ctypes.windll.kernel32
@@ -271,7 +296,7 @@ class SystemCleaner:
 
     def clean_temp_files(self) -> Tuple[int, float]:
         """Deletes stale temporary files in user TEMP directory and returns (files_removed, freed_mb)."""
-        temp_value = os.environ.get("TEMP")
+        temp_value = os.environ.get("TEMP") or os.environ.get("TMPDIR")
         if not temp_value:
             return 0, 0.0
         temp_dir = pathlib.Path(temp_value).resolve()
@@ -286,7 +311,12 @@ class SystemCleaner:
         cutoff = time.time() - 7 * 24 * 60 * 60
         # Never follow junctions/symlinks or remove whole directory trees.
         for root, dirs, files in os.walk(temp_dir, followlinks=False):
-            dirs[:] = [d for d in dirs if not pathlib.Path(root, d).is_symlink() and not pathlib.Path(root, d).is_junction()]
+            dirs[:] = [
+                d
+                for d in dirs
+                if not pathlib.Path(root, d).is_symlink()
+                and not getattr(pathlib.Path(root, d), "is_junction", lambda: False)()
+            ]
             for filename in files:
                 item = pathlib.Path(root, filename)
                 try:

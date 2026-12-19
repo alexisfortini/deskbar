@@ -13,27 +13,27 @@ wheels = [
 
 [[package]]
 name = "deskbar"
-version = "0.1.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
-    { name = "comtypes" },
+    { name = "comtypes", marker = "sys_platform == 'win32'" },
     { name = "hidapi" },
     { name = "pillow" },
     { name = "psutil" },
-    { name = "pycaw" },
+    { name = "pycaw", marker = "sys_platform == 'win32'" },
     { name = "pyside6" },
-    { name = "screen-brightness-control" },
+    { name = "screen-brightness-control", marker = "sys_platform == 'win32'" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "comtypes", specifier = ">=1.4.17" },
+    { name = "comtypes", marker = "sys_platform == 'win32'", specifier = ">=1.4.17" },
     { name = "hidapi", specifier = ">=0.15.0" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "psutil", specifier = ">=7.2.2" },
-    { name = "pycaw", specifier = ">=20260927" },
+    { name = "pycaw", marker = "sys_platform == 'win32'", specifier = ">=20260927" },
     { name = "pyside6", specifier = ">=6.12.0" },
-    { name = "screen-brightness-control", specifier = ">=0.27.2" },
+    { name = "screen-brightness-control", marker = "sys_platform == 'win32'", specifier = ">=0.27.2" },
 ]
 
 [[package]]
@@ -315,9 +315,9 @@ name = "screen-brightness-control"
 version = "0.27.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pypiwin32", marker = "sys_platform == 'win32'" },
-    { name = "pywin32", marker = "sys_platform == 'win32'" },
-    { name = "wmi", marker = "sys_platform == 'win32'" },
+    { name = "pypiwin32" },
+    { name = "pywin32" },
+    { name = "wmi" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fe/14/63ecad8a54736a5955b6684a91f093e8e7c45207ad0a3be96a951d83d203/screen_brightness_control-0.27.2.tar.gz", hash = "sha256:7fd21a05025f644447ea267ef24b150bb1f5c9b47199c1e51e9aded3c6e918cc", size = 48262, upload-time = "2026-06-01T16:12:06.129Z" }
 wheels = [

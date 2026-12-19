@@ -2,19 +2,28 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import json
 import logging
 import re
+import shutil
+import subprocess
+import sys
 import time
 import warnings
 from ctypes import HRESULT, POINTER, Structure, byref, c_float, c_int, c_uint, c_void_p, c_wchar_p
-from ctypes.wintypes import BOOL, DWORD, LPCWSTR, ULONG
 from dataclasses import dataclass
 from typing import List, Optional
 
-import comtypes
-from comtypes import COMMETHOD, GUID, IUnknown
-from pycaw.constants import CLSID_MMDeviceEnumerator
-from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume, IMMDeviceEnumerator
+if sys.platform == "win32":
+    from ctypes.wintypes import BOOL, DWORD, LPCWSTR, ULONG
+    import comtypes
+    from comtypes import COMMETHOD, GUID, IUnknown
+    from pycaw.constants import CLSID_MMDeviceEnumerator
+    from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume, IMMDeviceEnumerator
+else:
+    BOOL = DWORD = LPCWSTR = ULONG = None  # type: ignore[assignment]
+    comtypes = None  # type: ignore[assignment]
+    AudioUtilities = IAudioEndpointVolume = IMMDeviceEnumerator = None  # type: ignore[assignment]
 
 PKEY_DEVICE_DESC = "{A45C254E-DF1C-4EFD-8020-67D146A850E0} 2"
 PKEY_DEVICE_ENUMERATOR = "{A45C254E-DF1C-4EFD-8020-67D146A850E0} 24"
@@ -41,6 +50,8 @@ def com_thread(method):
     """Balance COM initialization on the thread that owns each short-lived object."""
     @functools.wraps(method)
     def wrapped(*args, **kwargs):
+        if sys.platform != "win32":
+            return method(*args, **kwargs)
         comtypes.CoInitialize()
         try:
             with warnings.catch_warnings():
@@ -50,99 +61,101 @@ def com_thread(method):
             comtypes.CoUninitialize()
     return wrapped
 
-IID_IDeviceTopology = GUID("{2A07407E-6497-4A18-9787-32F79BD0D98F}")
-IID_IPart = GUID("{AE2DE0E4-5BCA-4F2D-AA46-5D13F8FDB3A9}")
-IID_IKsControl = GUID("{28F54685-06FD-11D2-B27A-00A0C9223196}")
-KSPROPSETID_BtAudio = GUID("{7FA06C40-B8F6-4C7E-8556-E8C33A12E54D}")
 
-KSPROPERTY_ONESHOT_RECONNECT = 0
-KSPROPERTY_ONESHOT_DISCONNECT = 1
-KSPROPERTY_TYPE_GET = 0x00000001
+if sys.platform == "win32":
+    IID_IDeviceTopology = GUID("{2A07407E-6497-4A18-9787-32F79BD0D98F}")
+    IID_IPart = GUID("{AE2DE0E4-5BCA-4F2D-AA46-5D13F8FDB3A9}")
+    IID_IKsControl = GUID("{28F54685-06FD-11D2-B27A-00A0C9223196}")
+    KSPROPSETID_BtAudio = GUID("{7FA06C40-B8F6-4C7E-8556-E8C33A12E54D}")
 
-CLSID_PolicyConfigClient = GUID("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")
-IID_IPolicyConfig = GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")
+    KSPROPERTY_ONESHOT_RECONNECT = 0
+    KSPROPERTY_ONESHOT_DISCONNECT = 1
+    KSPROPERTY_TYPE_GET = 0x00000001
 
-
-class KSPROPERTY(Structure):
-    _fields_ = [
-        ("Set", GUID),
-        ("Id", ULONG),
-        ("Flags", ULONG),
-    ]
+    CLSID_PolicyConfigClient = GUID("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")
+    IID_IPolicyConfig = GUID("{F8679F50-850A-41CF-9C72-430F290290C8}")
 
 
-class IConnector(IUnknown):
-    _iid_ = GUID("{9C2C4058-23F5-41DE-877A-DF3AF236A09E}")
-    _methods_ = [
-        COMMETHOD([], HRESULT, "GetType", (["out"], POINTER(c_uint), "pType")),
-        COMMETHOD([], HRESULT, "GetDataFlow", (["out"], POINTER(c_uint), "pFlow")),
-        COMMETHOD([], HRESULT, "ConnectTo", (["in"], POINTER(IUnknown), "pConnectTo")),
-        COMMETHOD([], HRESULT, "Disconnect"),
-        COMMETHOD([], HRESULT, "IsConnected", (["out"], POINTER(c_uint), "pbConnected")),
-        COMMETHOD([], HRESULT, "GetConnectedTo", (["out"], POINTER(POINTER(IUnknown)), "ppConTo")),
-    ]
+    class KSPROPERTY(Structure):
+        _fields_ = [
+            ("Set", GUID),
+            ("Id", ULONG),
+            ("Flags", ULONG),
+        ]
 
 
-class IDeviceTopology(IUnknown):
-    _iid_ = IID_IDeviceTopology
-    _methods_ = [
-        COMMETHOD([], HRESULT, "GetConnectorCount", (["out"], POINTER(c_uint), "pCount")),
-        COMMETHOD([], HRESULT, "GetConnector", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IConnector)), "ppConnector")),
-        COMMETHOD([], HRESULT, "GetSubunitCount", (["out"], POINTER(c_uint), "pCount")),
-        COMMETHOD([], HRESULT, "GetSubunit", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IUnknown)), "ppSubunit")),
-        COMMETHOD([], HRESULT, "GetPartById", (["in"], c_uint, "nId"), (["out"], POINTER(POINTER(IUnknown)), "ppPart")),
-        COMMETHOD([], HRESULT, "GetDeviceId", (["out"], POINTER(c_wchar_p), "ppwstrDeviceId")),
-    ]
+    class IConnector(IUnknown):
+        _iid_ = GUID("{9C2C4058-23F5-41DE-877A-DF3AF236A09E}")
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetType", (["out"], POINTER(c_uint), "pType")),
+            COMMETHOD([], HRESULT, "GetDataFlow", (["out"], POINTER(c_uint), "pFlow")),
+            COMMETHOD([], HRESULT, "ConnectTo", (["in"], POINTER(IUnknown), "pConnectTo")),
+            COMMETHOD([], HRESULT, "Disconnect"),
+            COMMETHOD([], HRESULT, "IsConnected", (["out"], POINTER(c_uint), "pbConnected")),
+            COMMETHOD([], HRESULT, "GetConnectedTo", (["out"], POINTER(POINTER(IUnknown)), "ppConTo")),
+        ]
 
 
-class IPart(IUnknown):
-    _iid_ = IID_IPart
-    _methods_ = [
-        COMMETHOD([], HRESULT, "GetName", (["out"], POINTER(c_void_p), "ppwstrName")),
-        COMMETHOD([], HRESULT, "GetLocalId", (["out"], POINTER(c_uint), "pnId")),
-        COMMETHOD([], HRESULT, "GetGlobalId", (["out"], POINTER(c_void_p), "ppwstrGlobalId")),
-        COMMETHOD([], HRESULT, "GetPartType", (["out"], POINTER(c_uint), "pPartType")),
-        COMMETHOD([], HRESULT, "GetSubType", (["out"], POINTER(GUID), "pSubType")),
-        COMMETHOD([], HRESULT, "GetControlInterfaceCount", (["out"], POINTER(c_uint), "pCount")),
-        COMMETHOD([], HRESULT, "GetControlInterface", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IUnknown)), "ppInterfaceDesc")),
-        COMMETHOD([], HRESULT, "EnumPartsIncoming", (["out"], POINTER(POINTER(IUnknown)), "ppParts")),
-        COMMETHOD([], HRESULT, "EnumPartsOutgoing", (["out"], POINTER(POINTER(IUnknown)), "ppParts")),
-        COMMETHOD([], HRESULT, "GetTopologyObject", (["out"], POINTER(POINTER(IDeviceTopology)), "ppTopology")),
-    ]
+    class IDeviceTopology(IUnknown):
+        _iid_ = IID_IDeviceTopology
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetConnectorCount", (["out"], POINTER(c_uint), "pCount")),
+            COMMETHOD([], HRESULT, "GetConnector", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IConnector)), "ppConnector")),
+            COMMETHOD([], HRESULT, "GetSubunitCount", (["out"], POINTER(c_uint), "pCount")),
+            COMMETHOD([], HRESULT, "GetSubunit", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IUnknown)), "ppSubunit")),
+            COMMETHOD([], HRESULT, "GetPartById", (["in"], c_uint, "nId"), (["out"], POINTER(POINTER(IUnknown)), "ppPart")),
+            COMMETHOD([], HRESULT, "GetDeviceId", (["out"], POINTER(c_wchar_p), "ppwstrDeviceId")),
+        ]
 
 
-class IKsControl(IUnknown):
-    _iid_ = IID_IKsControl
-    _methods_ = [
-        COMMETHOD(
-            [],
-            HRESULT,
-            "KsProperty",
-            (["in"], POINTER(KSPROPERTY), "Property"),
-            (["in"], ULONG, "PropertyLength"),
-            (["in"], c_void_p, "PropertyData"),
-            (["in"], ULONG, "DataLength"),
-            (["out"], POINTER(ULONG), "BytesReturned"),
-        ),
-    ]
+    class IPart(IUnknown):
+        _iid_ = IID_IPart
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetName", (["out"], POINTER(c_void_p), "ppwstrName")),
+            COMMETHOD([], HRESULT, "GetLocalId", (["out"], POINTER(c_uint), "pnId")),
+            COMMETHOD([], HRESULT, "GetGlobalId", (["out"], POINTER(c_void_p), "ppwstrGlobalId")),
+            COMMETHOD([], HRESULT, "GetPartType", (["out"], POINTER(c_uint), "pPartType")),
+            COMMETHOD([], HRESULT, "GetSubType", (["out"], POINTER(GUID), "pSubType")),
+            COMMETHOD([], HRESULT, "GetControlInterfaceCount", (["out"], POINTER(c_uint), "pCount")),
+            COMMETHOD([], HRESULT, "GetControlInterface", (["in"], c_uint, "nIndex"), (["out"], POINTER(POINTER(IUnknown)), "ppInterfaceDesc")),
+            COMMETHOD([], HRESULT, "EnumPartsIncoming", (["out"], POINTER(POINTER(IUnknown)), "ppParts")),
+            COMMETHOD([], HRESULT, "EnumPartsOutgoing", (["out"], POINTER(POINTER(IUnknown)), "ppParts")),
+            COMMETHOD([], HRESULT, "GetTopologyObject", (["out"], POINTER(POINTER(IDeviceTopology)), "ppTopology")),
+        ]
 
 
-class IPolicyConfig(IUnknown):
-    _iid_ = IID_IPolicyConfig
-    _methods_ = [
-        COMMETHOD([], HRESULT, "GetMixFormat", (["in"], LPCWSTR, "pszDeviceName"), (["out"], POINTER(c_void_p), "ppFormat")),
-        COMMETHOD([], HRESULT, "GetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bDefault"), (["out"], POINTER(c_void_p), "ppFormat")),
-        COMMETHOD([], HRESULT, "ResetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName")),
-        COMMETHOD([], HRESULT, "SetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "pEndpointFormat"), (["in"], c_void_p, "MixFormat")),
-        COMMETHOD([], HRESULT, "GetProcessingPeriod", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bDefault"), (["out"], POINTER(c_void_p), "pmftDefaultPeriod"), (["out"], POINTER(c_void_p), "pmftMinimumPeriod")),
-        COMMETHOD([], HRESULT, "SetProcessingPeriod", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "pmftPeriod")),
-        COMMETHOD([], HRESULT, "GetShareMode", (["in"], LPCWSTR, "pszDeviceName"), (["out"], POINTER(c_void_p), "pMode")),
-        COMMETHOD([], HRESULT, "SetShareMode", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "mode")),
-        COMMETHOD([], HRESULT, "GetPropertyValue", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bFxStore"), (["in"], c_void_p, "key"), (["out"], POINTER(c_void_p), "pv")),
-        COMMETHOD([], HRESULT, "SetPropertyValue", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bFxStore"), (["in"], c_void_p, "key"), (["in"], c_void_p, "pv")),
-        COMMETHOD([], HRESULT, "SetDefaultEndpoint", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_uint, "role")),
-        COMMETHOD([], HRESULT, "SetEndpointVisibility", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bVisible")),
-    ]
+    class IKsControl(IUnknown):
+        _iid_ = IID_IKsControl
+        _methods_ = [
+            COMMETHOD(
+                [],
+                HRESULT,
+                "KsProperty",
+                (["in"], POINTER(KSPROPERTY), "Property"),
+                (["in"], ULONG, "PropertyLength"),
+                (["in"], c_void_p, "PropertyData"),
+                (["in"], ULONG, "DataLength"),
+                (["out"], POINTER(ULONG), "BytesReturned"),
+            ),
+        ]
+
+
+    class IPolicyConfig(IUnknown):
+        _iid_ = IID_IPolicyConfig
+        _methods_ = [
+            COMMETHOD([], HRESULT, "GetMixFormat", (["in"], LPCWSTR, "pszDeviceName"), (["out"], POINTER(c_void_p), "ppFormat")),
+            COMMETHOD([], HRESULT, "GetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bDefault"), (["out"], POINTER(c_void_p), "ppFormat")),
+            COMMETHOD([], HRESULT, "ResetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName")),
+            COMMETHOD([], HRESULT, "SetDeviceFormat", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "pEndpointFormat"), (["in"], c_void_p, "MixFormat")),
+            COMMETHOD([], HRESULT, "GetProcessingPeriod", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bDefault"), (["out"], POINTER(c_void_p), "pmftDefaultPeriod"), (["out"], POINTER(c_void_p), "pmftMinimumPeriod")),
+            COMMETHOD([], HRESULT, "SetProcessingPeriod", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "pmftPeriod")),
+            COMMETHOD([], HRESULT, "GetShareMode", (["in"], LPCWSTR, "pszDeviceName"), (["out"], POINTER(c_void_p), "pMode")),
+            COMMETHOD([], HRESULT, "SetShareMode", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_void_p, "mode")),
+            COMMETHOD([], HRESULT, "GetPropertyValue", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bFxStore"), (["in"], c_void_p, "key"), (["out"], POINTER(c_void_p), "pv")),
+            COMMETHOD([], HRESULT, "SetPropertyValue", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bFxStore"), (["in"], c_void_p, "key"), (["in"], c_void_p, "pv")),
+            COMMETHOD([], HRESULT, "SetDefaultEndpoint", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_uint, "role")),
+            COMMETHOD([], HRESULT, "SetEndpointVisibility", (["in"], LPCWSTR, "pszDeviceName"), (["in"], c_int, "bVisible")),
+        ]
 
 
 @dataclass
@@ -265,11 +278,114 @@ def clean_audio_name(
     return inferred_desc or fname
 
 
+def parse_macos_volume_settings(raw: str) -> tuple[Optional[int], Optional[int], bool]:
+    """Parse `osascript -e 'get volume settings'` into (output_vol, input_vol, output_muted)."""
+    text = str(raw or "")
+    out_m = re.search(r"output\s+volume\s*:\s*(\d+|missing value)", text, re.IGNORECASE)
+    in_m = re.search(r"input\s+volume\s*:\s*(\d+|missing value)", text, re.IGNORECASE)
+    mute_m = re.search(r"output\s+muted\s*:\s*(true|false|missing value)", text, re.IGNORECASE)
+    out_vol = int(out_m.group(1)) if out_m and out_m.group(1).isdigit() else None
+    in_vol = int(in_m.group(1)) if in_m and in_m.group(1).isdigit() else None
+    muted = bool(mute_m and mute_m.group(1).lower() == "true")
+    return out_vol, in_vol, muted
+
+
+def parse_macos_audio_devices(raw_json: str) -> tuple[List[AudioDeviceItem], List[AudioDeviceItem]]:
+    """Parse `system_profiler SPAudioDataType -json` into (outputs, inputs)."""
+    outputs: List[AudioDeviceItem] = []
+    inputs: List[AudioDeviceItem] = []
+    try:
+        payload = json.loads(raw_json or "{}")
+    except (ValueError, TypeError):
+        return outputs, inputs
+    groups = payload.get("SPAudioDataType") or []
+    for grp in groups:
+        for dev in grp.get("_items") or []:
+            name = str(dev.get("_name") or "").strip()
+            if not name:
+                continue
+            transport = str(dev.get("coreaudio_device_transport") or "").lower()
+            is_bt = "bluetooth" in transport
+            out_ch = int(dev.get("coreaudio_device_output") or 0)
+            in_ch = int(dev.get("coreaudio_device_input") or 0)
+            is_def_out = str(dev.get("coreaudio_default_audio_output_device") or "").lower() == "spaudio_yes"
+            is_def_in = str(dev.get("coreaudio_default_audio_input_device") or "").lower() == "spaudio_yes"
+            if out_ch > 0:
+                outputs.append(
+                    AudioDeviceItem(
+                        id=f"mac-out:{name}",
+                        name=name,
+                        short_name=name,
+                        is_connected=True,
+                        is_default=is_def_out,
+                        is_bluetooth=is_bt,
+                        category="bluetooth" if is_bt else "output",
+                        raw_name=name,
+                    )
+                )
+            if in_ch > 0:
+                inputs.append(
+                    AudioDeviceItem(
+                        id=f"mac-in:{name}",
+                        name=name,
+                        short_name=name,
+                        is_connected=True,
+                        is_default=is_def_in,
+                        is_bluetooth=is_bt,
+                        category="input",
+                        raw_name=name,
+                    )
+                )
+    outputs.sort(key=lambda x: (not x.is_default, not x.is_connected, not x.is_bluetooth, x.name.lower()))
+    inputs.sort(key=lambda x: (not x.is_default, x.name.lower()))
+    return outputs, inputs
+
+
 class AudioBluetoothManager:
     """Manages instant Bluetooth audio Connect/Disconnect, Default Output switching, and Master Volume."""
 
+    _mac_audio_cache: Optional[tuple[List[AudioDeviceItem], List[AudioDeviceItem]]] = None
+    _mac_audio_cache_at: float = -60.0
+    _mac_prev_input_vol: int = 100
+
+    def _macos_volume_settings(self) -> tuple[Optional[int], Optional[int], bool]:
+        try:
+            res = subprocess.run(
+                ["osascript", "-e", "get volume settings"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if res.returncode != 0:
+                return None, None, False
+            return parse_macos_volume_settings(res.stdout)
+        except Exception:
+            return None, None, False
+
+    def _macos_devices(self, force: bool = False) -> tuple[List[AudioDeviceItem], List[AudioDeviceItem]]:
+        now = time.monotonic()
+        if not force and self._mac_audio_cache is not None and (now - self._mac_audio_cache_at) < 15.0:
+            return self._mac_audio_cache
+        try:
+            res = subprocess.run(
+                ["system_profiler", "SPAudioDataType", "-json"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            parsed = parse_macos_audio_devices(res.stdout) if res.returncode == 0 else ([], [])
+        except Exception:
+            parsed = ([], [])
+        self._mac_audio_cache = parsed
+        self._mac_audio_cache_at = now
+        return parsed
+
     @com_thread
     def get_default_output_id(self) -> Optional[str]:
+        if sys.platform == "darwin":
+            outs, _ = self._macos_devices()
+            d = next((x for x in outs if x.is_default), None)
+            return d.id if d else None
         try:
             enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
             default_dev = enum.GetDefaultAudioEndpoint(0, 0)  # eRender, eConsole
@@ -279,6 +395,9 @@ class AudioBluetoothManager:
 
     @com_thread
     def list_audio_devices(self) -> List[AudioDeviceItem]:
+        if sys.platform == "darwin":
+            outs, _ = self._macos_devices()
+            return list(outs)
         items: List[AudioDeviceItem] = []
         try:
             default_id = self.get_default_output_id()
@@ -345,6 +464,20 @@ class AudioBluetoothManager:
 
     @com_thread
     def set_default_endpoint(self, device_id: str) -> bool:
+        if sys.platform == "darwin":
+            if not shutil.which("SwitchAudioSource"):
+                return False
+            is_input = device_id.startswith("mac-in:")
+            name = device_id.split(":", 1)[1] if ":" in device_id else device_id
+            cmd = ["SwitchAudioSource", "-t", "input" if is_input else "output", "-s", name]
+            try:
+                res = subprocess.run(cmd, capture_output=True, timeout=5)
+                if res.returncode == 0:
+                    self._mac_audio_cache_at = -60.0
+                    return True
+            except Exception:
+                pass
+            return False
         try:
             policy = comtypes.CoCreateInstance(CLSID_PolicyConfigClient, IPolicyConfig, comtypes.CLSCTX_ALL)
             for role in (0, 1, 2):  # eConsole, eMultimedia, eCommunications
@@ -359,6 +492,8 @@ class AudioBluetoothManager:
         Triggers native Windows CoreAudio KSPROPERTY_ONESHOT_RECONNECT / DISCONNECT
         on all matching Bluetooth endpoints (A2DP + HFP) and sets as default output when connecting.
         """
+        if sys.platform != "win32":
+            return False
         try:
             enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
             prop_id = KSPROPERTY_ONESHOT_RECONNECT if connect else KSPROPERTY_ONESHOT_DISCONNECT
@@ -430,6 +565,9 @@ class AudioBluetoothManager:
     @com_thread
     def get_master_volume(self) -> tuple[Optional[int], bool]:
         """Returns (volume_0_to_100, is_muted)."""
+        if sys.platform == "darwin":
+            out_vol, _, muted = self._macos_volume_settings()
+            return out_vol, muted
         try:
             speakers = AudioUtilities.GetSpeakers()
             volume = speakers.EndpointVolume
@@ -441,6 +579,17 @@ class AudioBluetoothManager:
 
     @com_thread
     def set_master_volume(self, level_0_to_100: int) -> bool:
+        if sys.platform == "darwin":
+            val = max(0, min(100, int(level_0_to_100)))
+            try:
+                res = subprocess.run(
+                    ["osascript", "-e", f"set volume output volume {val}"],
+                    capture_output=True,
+                    timeout=3,
+                )
+                return res.returncode == 0
+            except Exception:
+                return False
         try:
             speakers = AudioUtilities.GetSpeakers()
             volume = speakers.EndpointVolume
@@ -453,6 +602,19 @@ class AudioBluetoothManager:
 
     @com_thread
     def toggle_mute(self) -> Optional[bool]:
+        if sys.platform == "darwin":
+            _, _, muted = self._macos_volume_settings()
+            new_mute = not muted
+            flag = "with" if new_mute else "without"
+            try:
+                res = subprocess.run(
+                    ["osascript", "-e", f"set volume {flag} output muted"],
+                    capture_output=True,
+                    timeout=3,
+                )
+                return new_mute if res.returncode == 0 else None
+            except Exception:
+                return None
         try:
             speakers = AudioUtilities.GetSpeakers()
             volume = speakers.EndpointVolume
@@ -464,6 +626,10 @@ class AudioBluetoothManager:
 
     @com_thread
     def get_default_input_id(self) -> Optional[str]:
+        if sys.platform == "darwin":
+            _, ins = self._macos_devices()
+            d = next((x for x in ins if x.is_default), None)
+            return d.id if d else None
         try:
             enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
             default_dev = enum.GetDefaultAudioEndpoint(1, 0)  # eCapture, eConsole
@@ -473,6 +639,9 @@ class AudioBluetoothManager:
 
     @com_thread
     def list_input_devices(self) -> List[AudioDeviceItem]:
+        if sys.platform == "darwin":
+            _, ins = self._macos_devices()
+            return list(ins)
         items: List[AudioDeviceItem] = []
         try:
             default_id = self.get_default_input_id()
@@ -508,6 +677,13 @@ class AudioBluetoothManager:
 
     @com_thread
     def get_mic_mute(self) -> Optional[bool]:
+        if sys.platform == "darwin":
+            _, in_vol, _ = self._macos_volume_settings()
+            if in_vol is None:
+                return None
+            if in_vol > 0:
+                self._mac_prev_input_vol = in_vol
+            return in_vol == 0
         try:
             enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
             mic = enum.GetDefaultAudioEndpoint(1, 0)  # eCapture, eConsole
@@ -519,6 +695,24 @@ class AudioBluetoothManager:
 
     @com_thread
     def toggle_mic_mute(self) -> Optional[bool]:
+        if sys.platform == "darwin":
+            _, in_vol, _ = self._macos_volume_settings()
+            if in_vol is None:
+                return None
+            if in_vol > 0:
+                self._mac_prev_input_vol = in_vol
+                target, new_muted = 0, True
+            else:
+                target, new_muted = max(1, min(100, int(self._mac_prev_input_vol or 100))), False
+            try:
+                res = subprocess.run(
+                    ["osascript", "-e", f"set volume input volume {target}"],
+                    capture_output=True,
+                    timeout=3,
+                )
+                return new_muted if res.returncode == 0 else None
+            except Exception:
+                return None
         try:
             enum = comtypes.CoCreateInstance(CLSID_MMDeviceEnumerator, IMMDeviceEnumerator, comtypes.CLSCTX_INPROC_SERVER)
             mic = enum.GetDefaultAudioEndpoint(1, 0)  # eCapture, eConsole
@@ -532,6 +726,8 @@ class AudioBluetoothManager:
 
     @com_thread
     def list_app_sessions(self) -> List[AppAudioSession]:
+        if sys.platform != "win32":
+            return []
         grouped: dict[str, dict] = {}
         try:
             for session in AudioUtilities.GetAllSessions():
@@ -591,6 +787,8 @@ class AudioBluetoothManager:
 
     @com_thread
     def set_app_volume(self, process_name: str, level_0_to_100: int) -> bool:
+        if sys.platform != "win32":
+            return False
         target = str(process_name or "").strip().lower()
         if not target:
             return False
@@ -614,6 +812,8 @@ class AudioBluetoothManager:
 
     @com_thread
     def toggle_app_mute(self, process_name: str) -> Optional[bool]:
+        if sys.platform != "win32":
+            return None
         target = str(process_name or "").strip().lower()
         if not target:
             return None

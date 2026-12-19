@@ -6,10 +6,13 @@ translucent layered-window blur artifacts.
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
+import sys
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
 from dataclasses import dataclass
 import os
-import sys
 
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 DWMWA_WINDOW_CORNER_PREFERENCE = 33

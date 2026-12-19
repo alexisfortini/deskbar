@@ -3,13 +3,20 @@ from __future__ import annotations
 
 import base64
 import logging
+import plistlib
 import subprocess
 import sys
 import time
-import winreg
+if sys.platform == "win32":
+    import winreg
+else:
+    winreg = None  # type: ignore[assignment]
 from pathlib import Path
 
-import hid
+try:
+    import hid
+except Exception:
+    hid = None  # type: ignore[assignment]
 
 from .lamparray import LampArray
 from .network import powershell
@@ -49,12 +56,18 @@ def boot_light_command(executable: str | Path | None = None) -> str:
     return f'"{resolve_pythonw(executable)}" -B -m deskbar --boot-light'
 
 
+def _macos_launch_agent_path() -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / "com.deskbar.app.plist"
+
+
 def _ps_quote(value: str) -> str:
     return value.replace("'", "''")
 
 
 def apply_boot_lighting(timeout: float = 15.0, interval: float = 0.5) -> bool:
     """Light compatible USB keyboards (and peripherals) before Windows sign-in."""
+    if hid is None:
+        return False
     deadline = time.monotonic() + max(0.0, timeout)
     log = logging.getLogger(__name__)
     while True:
@@ -133,6 +146,19 @@ class StartupManager:
     """Manage user-login tray startup and SYSTEM pre-login keyboard lighting."""
 
     def is_startup_enabled(self) -> bool:
+        if sys.platform == "darwin":
+            plist_path = _macos_launch_agent_path()
+            if not plist_path.is_file():
+                return False
+            try:
+                with plist_path.open("rb") as fh:
+                    data = plistlib.load(fh)
+                args = data.get("ProgramArguments")
+                return isinstance(args, list) and any("deskbar" in str(a).lower() for a in args)
+            except Exception:
+                return False
+        if sys.platform != "win32":
+            return False
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_QUERY_VALUE) as key:
                 value, _ = winreg.QueryValueEx(key, VALUE_NAME)
@@ -146,6 +172,27 @@ class StartupManager:
             return False
 
     def set_startup_enabled(self, enabled: bool) -> bool:
+        if sys.platform == "darwin":
+            plist_path = _macos_launch_agent_path()
+            if enabled:
+                plist_path.parent.mkdir(parents=True, exist_ok=True)
+                payload = {
+                    "Label": "com.deskbar.app",
+                    "ProgramArguments": [str(Path(sys.executable).resolve()), "-B", "-m", "deskbar", "--startup"],
+                    "RunAtLoad": True,
+                }
+                with plist_path.open("wb") as fh:
+                    plistlib.dump(payload, fh)
+            else:
+                try:
+                    plist_path.unlink()
+                except FileNotFoundError:
+                    pass
+            if self.is_startup_enabled() != enabled:
+                raise OSError("macOS did not confirm the LaunchAgent startup setting")
+            return True
+        if sys.platform != "win32":
+            return False
         with winreg.CreateKeyEx(
             winreg.HKEY_CURRENT_USER,
             RUN_KEY,
@@ -169,6 +216,8 @@ class StartupManager:
         return True
 
     def is_boot_light_enabled(self) -> bool:
+        if sys.platform != "win32":
+            return False
         try:
             with winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE,
@@ -222,6 +271,8 @@ class StartupManager:
         )
 
     def set_boot_light_enabled(self, enabled: bool) -> bool:
+        if sys.platform != "win32":
+            return False
         script = self.boot_task_powershell_script(enabled)
         encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
         powershell(

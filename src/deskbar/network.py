@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import base64
 import ctypes
-from ctypes import wintypes
 import json
+import re
 import subprocess
 import sys
 import time
@@ -12,66 +12,72 @@ import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
+
 import psutil
 
 
-class _NetGUID(ctypes.Structure):
-    _fields_ = [
-        ("Data1", ctypes.c_uint32),
-        ("Data2", ctypes.c_uint16),
-        ("Data3", ctypes.c_uint16),
-        ("Data4", ctypes.c_uint8 * 8),
-    ]
+if sys.platform == "win32":
+    class _NetGUID(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_uint8 * 8),
+        ]
 
 
-class _MIB_IF_ROW2(ctypes.Structure):
-    _fields_ = [
-        ("InterfaceLuid", ctypes.c_uint64),
-        ("InterfaceIndex", wintypes.ULONG),
-        ("InterfaceGuid", _NetGUID),
-        ("Alias", ctypes.c_wchar * 257),
-        ("Description", ctypes.c_wchar * 257),
-        ("PhysicalAddressLength", wintypes.ULONG),
-        ("PhysicalAddress", ctypes.c_uint8 * 32),
-        ("PermanentPhysicalAddress", ctypes.c_uint8 * 32),
-        ("Mtu", wintypes.ULONG),
-        ("Type", wintypes.ULONG),
-        ("TunnelType", ctypes.c_int),
-        ("MediaType", ctypes.c_int),
-        ("PhysicalMediumType", ctypes.c_int),
-        ("AccessType", ctypes.c_int),
-        ("DirectionType", ctypes.c_int),
-        ("InterfaceAndOperStatusFlags", ctypes.c_uint8),
-        ("OperStatus", ctypes.c_int),
-        ("AdminStatus", ctypes.c_int),
-        ("MediaConnectState", ctypes.c_int),
-        ("NetworkGuid", _NetGUID),
-        ("ConnectionType", ctypes.c_int),
-        ("TransmitLinkSpeed", ctypes.c_uint64),
-        ("ReceiveLinkSpeed", ctypes.c_uint64),
-        ("InOctets", ctypes.c_uint64),
-        ("InUcastPkts", ctypes.c_uint64),
-        ("InNUcastPkts", ctypes.c_uint64),
-        ("InDiscards", ctypes.c_uint64),
-        ("InErrors", ctypes.c_uint64),
-        ("InUnknownProtos", ctypes.c_uint64),
-        ("InUcastOctets", ctypes.c_uint64),
-        ("InMulticastOctets", ctypes.c_uint64),
-        ("InBroadcastOctets", ctypes.c_uint64),
-        ("OutOctets", ctypes.c_uint64),
-        ("OutUcastPkts", ctypes.c_uint64),
-        ("OutNUcastPkts", ctypes.c_uint64),
-        ("OutDiscards", ctypes.c_uint64),
-        ("OutErrors", ctypes.c_uint64),
-        ("OutUcastOctets", ctypes.c_uint64),
-        ("OutMulticastOctets", ctypes.c_uint64),
-        ("OutBroadcastOctets", ctypes.c_uint64),
-        ("OutQLen", ctypes.c_uint64),
-    ]
+    class _MIB_IF_ROW2(ctypes.Structure):
+        _fields_ = [
+            ("InterfaceLuid", ctypes.c_uint64),
+            ("InterfaceIndex", wintypes.ULONG),
+            ("InterfaceGuid", _NetGUID),
+            ("Alias", ctypes.c_wchar * 257),
+            ("Description", ctypes.c_wchar * 257),
+            ("PhysicalAddressLength", wintypes.ULONG),
+            ("PhysicalAddress", ctypes.c_uint8 * 32),
+            ("PermanentPhysicalAddress", ctypes.c_uint8 * 32),
+            ("Mtu", wintypes.ULONG),
+            ("Type", wintypes.ULONG),
+            ("TunnelType", ctypes.c_int),
+            ("MediaType", ctypes.c_int),
+            ("PhysicalMediumType", ctypes.c_int),
+            ("AccessType", ctypes.c_int),
+            ("DirectionType", ctypes.c_int),
+            ("InterfaceAndOperStatusFlags", ctypes.c_uint8),
+            ("OperStatus", ctypes.c_int),
+            ("AdminStatus", ctypes.c_int),
+            ("MediaConnectState", ctypes.c_int),
+            ("NetworkGuid", _NetGUID),
+            ("ConnectionType", ctypes.c_int),
+            ("TransmitLinkSpeed", ctypes.c_uint64),
+            ("ReceiveLinkSpeed", ctypes.c_uint64),
+            ("InOctets", ctypes.c_uint64),
+            ("InUcastPkts", ctypes.c_uint64),
+            ("InNUcastPkts", ctypes.c_uint64),
+            ("InDiscards", ctypes.c_uint64),
+            ("InErrors", ctypes.c_uint64),
+            ("InUnknownProtos", ctypes.c_uint64),
+            ("InUcastOctets", ctypes.c_uint64),
+            ("InMulticastOctets", ctypes.c_uint64),
+            ("InBroadcastOctets", ctypes.c_uint64),
+            ("OutOctets", ctypes.c_uint64),
+            ("OutUcastPkts", ctypes.c_uint64),
+            ("OutNUcastPkts", ctypes.c_uint64),
+            ("OutDiscards", ctypes.c_uint64),
+            ("OutErrors", ctypes.c_uint64),
+            ("OutUcastOctets", ctypes.c_uint64),
+            ("OutMulticastOctets", ctypes.c_uint64),
+            ("OutBroadcastOctets", ctypes.c_uint64),
+            ("OutQLen", ctypes.c_uint64),
+        ]
 
 
-class _MIB_IF_TABLE2(ctypes.Structure):
-    _fields_ = [("NumEntries", wintypes.ULONG), ("Table", _MIB_IF_ROW2 * 1)]
+    class _MIB_IF_TABLE2(ctypes.Structure):
+        _fields_ = [("NumEntries", wintypes.ULONG), ("Table", _MIB_IF_ROW2 * 1)]
 
 
 def format_link_speed(bits_per_second: int) -> str:
@@ -182,9 +188,54 @@ class Adapter:
     default_route: bool = False
 
 
+def parse_macos_hardware_ports(
+    raw: str,
+    default_dev: str,
+    if_stats: dict,
+) -> tuple[list["Adapter"], dict[int, str]]:
+    """Parse `networksetup -listallhardwareports` into (adapters, index->service_name)."""
+    adapters: list[Adapter] = []
+    services: dict[int, str] = {}
+    cur_port = ""
+    idx = 1
+    for line in str(raw or "").splitlines():
+        s = line.strip()
+        if s.startswith("Hardware Port:"):
+            cur_port = s.split(":", 1)[1].strip()
+        elif s.startswith("Device:") and cur_port:
+            dev = s.split(":", 1)[1].strip()
+            low = cur_port.lower()
+            if "wi-fi" in low or "airport" in low or "wireless" in low:
+                kind = "Wi-Fi"
+            elif any(k in low for k in ("ethernet", "lan", "thunderbolt", "usb")):
+                kind = "Ethernet"
+            else:
+                cur_port = ""
+                continue
+            stat = if_stats.get(dev)
+            connected = bool(stat.isup) if stat is not None else False
+            speed_mbps = getattr(stat, "speed", 0) if stat is not None else 0
+            adapters.append(
+                Adapter(
+                    index=idx,
+                    name=dev,
+                    kind=kind,
+                    connected=connected,
+                    link_speed=format_link_speed(int(speed_mbps) * 1_000_000) if speed_mbps else "0 bps",
+                    default_route=connected and bool(default_dev) and dev == default_dev,
+                )
+            )
+            services[idx] = cur_port
+            idx += 1
+            cur_port = ""
+    return adapters, services
+
+
 class NetworkManager:
     def __init__(self):
         self.adapters: list[Adapter] = []
+        self._macos_service_names: dict[int, str] = {}
+        self._macos_original_order: list[str] = []
         self._last_scan = -60.0
         self._sample_time = time.monotonic()
         self._counters = psutil.net_io_counters(pernic=True, nowrap=True)
@@ -194,7 +245,47 @@ class NetworkManager:
         with self._scan_lock:
             self._refresh_adapters()
 
+    def _refresh_adapters_macos(self):
+        raw_ports = subprocess.run(
+            ["networksetup", "-listallhardwareports"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        ).stdout
+        default_dev = ""
+        try:
+            rt = subprocess.run(["route", "-n", "get", "default"], capture_output=True, text=True, timeout=3)
+            m = re.search(r"interface:\s*(\S+)", rt.stdout)
+            if m:
+                default_dev = m.group(1).strip()
+        except Exception:
+            pass
+        stats = psutil.net_if_stats()
+        adapters, services = parse_macos_hardware_ports(raw_ports, default_dev, stats)
+        self.adapters = adapters
+        self._macos_service_names = services
+        if not self._macos_original_order and services:
+            try:
+                order_out = subprocess.run(
+                    ["networksetup", "-listnetworkserviceorder"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                ).stdout
+                parsed = re.findall(r"^\(\d+\)\s+(.+)$", order_out, re.MULTILINE)
+                if parsed:
+                    self._macos_original_order = [p.strip() for p in parsed]
+            except Exception:
+                pass
+        self._last_scan = time.monotonic()
+
     def _refresh_adapters(self):
+        if sys.platform == "darwin":
+            try:
+                self._refresh_adapters_macos()
+            except Exception:
+                pass
+            return
         try:
             self.adapters = _native_list_adapters()
             self._last_scan = time.monotonic()
@@ -249,6 +340,33 @@ $best = if ($routes.Count) { $routes[0].InterfaceIndex } else { -1 }
         candidates = [a for a in self.adapters if a.kind == kind and a.connected]
         if kind != "Automatic" and not candidates:
             raise OSError(f"Connect {kind} first, then select it")
+        if sys.platform == "darwin":
+            base_order = list(self._macos_original_order) or list(self._macos_service_names.values())
+            if not base_order:
+                raise OSError("No physical network adapters found")
+            if kind == "Automatic":
+                target_order = base_order
+            else:
+                preferred_names = {self._macos_service_names.get(a.index, "") for a in candidates}
+                preferred_names.discard("")
+                target_order = [n for n in base_order if n in preferred_names] + [
+                    n for n in base_order if n not in preferred_names
+                ]
+            cmd = ["networksetup", "-ordernetworkservices", *target_order]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            if res.returncode != 0:
+                quoted = " ".join("'" + part.replace("'", "'\\''") + "'" for part in cmd)
+                esc = quoted.replace("\\", "\\\\").replace('"', '\\"')
+                elev = subprocess.run(
+                    ["osascript", "-e", f'do shell script "{esc}" with administrator privileges'],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if elev.returncode != 0:
+                    raise OSError(elev.stderr.strip() or res.stderr.strip() or "macOS rejected the network change")
+            self._last_scan = -60
+            return True
         indexes = ",".join(str(int(a.index)) for a in self.adapters)
         preferred = ",".join(str(int(a.index)) for a in candidates)
         if not indexes:

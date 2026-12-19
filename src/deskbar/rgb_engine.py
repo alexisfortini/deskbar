@@ -5,11 +5,15 @@ from contextlib import nullcontext
 import ctypes
 import logging
 import math
+import sys
 import threading
 import time
 from typing import List, Optional, Tuple
 
-import hid
+try:
+    import hid
+except Exception:
+    hid = None  # type: ignore[assignment]
 import psutil
 
 from .config import AppConfig, RGBProfile
@@ -249,6 +253,8 @@ class ChromaSDKBridge:
         self.initialized = False
 
     def ensure_init(self) -> bool:
+        if sys.platform != "win32":
+            return False
         if self.initialized and self.dll is not None:
             return True
         try:
@@ -657,6 +663,8 @@ class RGBEngine:
 
         if self.is_streaming_paused:
             return
+        if hid is None:
+            return
 
         # Open Razer BlackWidow V4 Mini HyperSpeed (0x1532:0x02B9, MI_03) first because
         # its firmware accepts LampArray writes without changing LEDs; native is verified.
@@ -815,6 +823,8 @@ class RGBEngine:
                     # Battery reports use the vendor endpoint even when lighting
                     # uses LampArray. Keep the extra handle short-lived.
                     if device is None:
+                        if hid is None:
+                            continue
                         info = next((item for item in hid.enumerate(0x1532, product)
                                      if item.get("interface_number") == interface), None)
                         if info is None:

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 import ctypes
-from ctypes import wintypes
 import gc
 import html
 import logging
@@ -12,6 +11,10 @@ import pathlib
 import subprocess
 import sys
 import time
+if sys.platform == "win32":
+    from ctypes import wintypes
+else:
+    wintypes = None  # type: ignore[assignment]
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -507,12 +510,14 @@ class DeskbarWindow(QMainWindow):
         bar.setContentsMargins(12, 0, 8, 0)
         bar.setSpacing(8)
 
-        self.btn_tab_controls = self._button("Controls", lambda: self._open_page(0), checkable=True, role="tab", tip="Controls · Ctrl+1")
+        _is_mac = sys.platform == "darwin"
+        _mod_prefix = "⌘" if _is_mac else "Ctrl+"
+        self.btn_tab_controls = self._button("Controls", lambda: self._open_page(0), checkable=True, role="tab", tip=f"Controls · {_mod_prefix}1")
         self.btn_tab_controls.setFixedHeight(24)
         self.btn_tab_controls.setChecked(True)
-        self.btn_tab_performance = self._button("Performance", lambda: self._open_page(1), checkable=True, role="tab", tip="Performance · Ctrl+2")
+        self.btn_tab_performance = self._button("Performance", lambda: self._open_page(1), checkable=True, role="tab", tip=f"Performance · {_mod_prefix}2")
         self.btn_tab_performance.setFixedHeight(24)
-        self.btn_tab_settings = self._button("Settings", lambda: self._open_page(2), checkable=True, role="tab", tip="Settings · Ctrl+3")
+        self.btn_tab_settings = self._button("Settings", lambda: self._open_page(2), checkable=True, role="tab", tip=f"Settings · {_mod_prefix}3")
         self.btn_tab_settings.setFixedHeight(24)
         self._tab_buttons = (self.btn_tab_controls, self.btn_tab_performance, self.btn_tab_settings)
         self.tab_bar = TabBar(self._tab_buttons, self.window_bar, accent=self._accent)
@@ -521,13 +526,13 @@ class DeskbarWindow(QMainWindow):
 
         ctrl_box = QHBoxLayout()
         ctrl_box.setSpacing(2)
-        self.btn_header_cmd = self._button("", self._open_command_palette, role="windowControl", tip="Commands (Ctrl+K)")
+        self.btn_header_cmd = self._button("", self._open_command_palette, role="windowControl", tip=f"Commands ({_mod_prefix}K)")
         self.btn_header_cmd.setFixedSize(24, 24)
         self.btn_header_cmd.setIconSize(QSize(13, 13))
         self.btn_header_cmd.setAccessibleName("Quick command bar")
         ctrl_box.addWidget(self.btn_header_cmd)
 
-        self.btn_theme_toggle = self._button("", self._toggle_windows_theme, role="windowControl", tip="Switch Windows Light / Dark mode")
+        self.btn_theme_toggle = self._button("", self._toggle_windows_theme, role="windowControl", tip=f"Switch {'macOS' if _is_mac else 'Windows'} Light / Dark mode")
         self.btn_theme_toggle.setFixedSize(24, 24)
         self.btn_theme_toggle.setIconSize(QSize(13, 13))
         self.btn_theme_toggle.setAccessibleName("Toggle Windows Light or Dark mode")
@@ -1155,17 +1160,22 @@ class DeskbarWindow(QMainWindow):
         gen_card, gen_lay = self._card(margins=(12, 8, 12, 8), spacing=0)
         gen_lay.addWidget(label("General", "section"))
 
+        is_mac = sys.platform == "darwin"
+        startup_title = "Start with macOS" if is_mac else "Start with Windows"
+        startup_tip = "Start Deskbar in the menu bar when you sign in to macOS" if is_mac else "Start Deskbar in the tray when you sign in to Windows"
         self.btn_startup = ToggleSwitch(accent=self._accent)
-        self.btn_startup.setAccessibleName("Start with Windows")
-        self.btn_startup.setToolTip("Start Deskbar in the tray when you sign in to Windows")
+        self.btn_startup.setAccessibleName(startup_title)
+        self.btn_startup.setToolTip(startup_tip)
         self.btn_startup.clicked.connect(self._toggle_startup)
-        gen_lay.addWidget(self._setting_row("Start with Windows", "Open quietly in the tray at sign-in", self.btn_startup, divider=True))
+        gen_lay.addWidget(self._setting_row(startup_title, "Open quietly at sign-in" if is_mac else "Open quietly in the tray at sign-in", self.btn_startup, divider=True))
 
         self.btn_boot_light = ToggleSwitch(accent=self._accent)
         self.btn_boot_light.setAccessibleName("Sign-in screen light")
         self.btn_boot_light.setToolTip("Light the keyboard on the Windows sign-in screen. Windows may request administrator approval.")
         self.btn_boot_light.clicked.connect(self._toggle_boot_light)
         self.boot_light_row = self._setting_row("Sign-in screen light", "Light keyboard before signing in", self.btn_boot_light, divider=True)
+        if is_mac:
+            self.boot_light_row.hide()
         gen_lay.addWidget(self.boot_light_row)
 
         self.btn_pin = ToggleSwitch(accent=self._accent)
@@ -1173,7 +1183,7 @@ class DeskbarWindow(QMainWindow):
         self.btn_pin.setAccessibleName("Keep window on top")
         self.btn_pin.setToolTip("Keep Deskbar open when clicking outside")
         self.btn_pin.clicked.connect(self._toggle_pin)
-        gen_lay.addWidget(self._setting_row("Keep window on top", "Stay open when clicking outside", self.btn_pin, divider=True))
+        gen_lay.addWidget(self._setting_row("Keep window on top", "Stay open when clicking outside", self.btn_pin, divider=not is_mac))
 
         shortcut_ctrl = QWidget()
         shortcut_ctrl.setObjectName("Page")
@@ -1191,7 +1201,10 @@ class DeskbarWindow(QMainWindow):
         self.btn_hotkey.clicked.connect(self._toggle_hotkey)
         sc_lay.addWidget(self.btn_hotkey)
         self.hotkey_subtitle = label("Show or hide from anywhere", "muted")
-        gen_lay.addWidget(self._setting_row("Global shortcut", self.hotkey_subtitle, shortcut_ctrl, divider=True))
+        self.hotkey_row = self._setting_row("Global shortcut", self.hotkey_subtitle, shortcut_ctrl, divider=True)
+        if is_mac:
+            self.hotkey_row.hide()
+        gen_lay.addWidget(self.hotkey_row)
 
         accent_row = QHBoxLayout()
         accent_row.setContentsMargins(0, 0, 0, 0)
@@ -1292,7 +1305,8 @@ class DeskbarWindow(QMainWindow):
         footer_row.addWidget(self.hidden_sync_row)
         self._sync_hidden_sync_row()
 
-        self.btn_cmd_hint = self._button("Commands · Ctrl+K", self._open_command_palette, role="footerLink", tip="Open command palette (Ctrl+K)")
+        cmd_key = "⌘K" if sys.platform == "darwin" else "Ctrl+K"
+        self.btn_cmd_hint = self._button(f"Commands · {cmd_key}", self._open_command_palette, role="footerLink", tip=f"Open command palette ({cmd_key})")
         self.btn_cmd_hint.setFixedHeight(20)
         footer_row.addWidget(self.btn_cmd_hint)
         lay.addLayout(footer_row)
@@ -1538,7 +1552,8 @@ class DeskbarWindow(QMainWindow):
             items.append((f"Network · Prefer {kind}", lambda k=kind: self._prefer_network(k)))
         if self._last_perf_snapshot is not None:
             for drv in self._last_perf_snapshot.drives:
-                items.append((f"Storage · Open {drv.letter} {drv.label}", lambda l=drv.letter: self._open_drive(l)))
+                target = getattr(drv, "mountpoint", "") or drv.letter
+                items.append((f"Storage · Open {drv.letter} {drv.label}", lambda t=target: self._open_drive(t)))
             for task in self._last_perf_snapshot.sync_tasks:
                 if task.name.lower() not in {n.lower() for n in self.config.hidden_sync_tasks}:
                     items.append((f"Sync · Run {task.display_name}", lambda t=task.name: self._run_sync_task(t)))
@@ -1598,10 +1613,11 @@ class DeskbarWindow(QMainWindow):
             empty.setContentsMargins(8, 6, 8, 6)
             self.cmd_list_layout.addWidget(empty)
         else:
+            prefix = "⌘" if sys.platform == "darwin" else "Ctrl+"
             shortcuts = {
-                "Tab · Controls": "Ctrl+1",
-                "Tab · Performance": "Ctrl+2",
-                "Tab · Settings": "Ctrl+3",
+                "Tab · Controls": f"{prefix}1",
+                "Tab · Performance": f"{prefix}2",
+                "Tab · Settings": f"{prefix}3",
             }
             for idx, (title, _) in enumerate(self._cmd_matches):
                 btn = self._button("", lambda checked=False, i=idx: self._execute_command(i), checkable=True, role="cmdRow")
@@ -1887,7 +1903,7 @@ class DeskbarWindow(QMainWindow):
                     self.showMinimized()
 
     def nativeEvent(self, event_type, message):
-        if event_type in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+        if sys.platform == "win32" and event_type in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
             native = wintypes.MSG.from_address(int(message))
             msg = native.message
             if msg in (0x001A, 0x031A, 0x0015) and hasattr(self, "root"):
@@ -2229,7 +2245,8 @@ class DeskbarWindow(QMainWindow):
             self.onboarding_icon.setPixmap(vector_icon("sparkles", t["accent"], 13).pixmap(13, 13))
         self.btn_sleep_screens.setIcon(vector_icon("sleep", t["muted"], 11))
         self.btn_theme_toggle.setIcon(vector_icon("theme_light" if self._dark else "theme_dark", t["muted"], 13))
-        self.btn_theme_toggle.setToolTip("Switch Windows to Light mode" if self._dark else "Switch Windows to Dark mode")
+        os_name = "macOS" if sys.platform == "darwin" else "Windows"
+        self.btn_theme_toggle.setToolTip(f"Switch {os_name} to Light mode" if self._dark else f"Switch {os_name} to Dark mode")
         awake_on = self.btn_awake.isChecked()
         self.btn_awake.setIcon(vector_icon("awake", t["accent"] if awake_on else t["muted"], 11))
         if hasattr(self, "btn_awake_menu"):
@@ -3164,11 +3181,16 @@ class DeskbarWindow(QMainWindow):
             self._sync_awake_state()
 
     def _open_drive(self, letter: str):
-        clean = str(letter or "").strip().rstrip("\\/")
-        if not clean:
+        raw = str(letter or "").strip()
+        if not raw:
             return
         if not self.preview:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(f"{clean}\\"))
+            if raw.startswith("/"):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(raw))
+            else:
+                clean = raw.rstrip("\\/")
+                if clean:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(f"{clean}\\"))
 
     def _poll_performance(self):
         if self._closing or self.preview or not self.isVisible() or self.stack.currentIndex() != 1:
@@ -3263,7 +3285,7 @@ class DeskbarWindow(QMainWindow):
                 self._drive_rows.append((row_btn, name_lbl, val_lbl, bar))
 
         for (row_btn, name_lbl, val_lbl, bar), drv in zip(self._drive_rows, snap.drives):
-            row_btn.setProperty("driveLetter", drv.letter)
+            row_btn.setProperty("driveLetter", getattr(drv, "mountpoint", "") or drv.letter)
             name_lbl.setText(f"{drv.letter} {drv.label}")
             val_lbl.setText(f"{format_bytes_gb(drv.free_gb)} free")
             row_btn.setToolTip(
@@ -4453,7 +4475,11 @@ class DeskbarWindow(QMainWindow):
             self._in_modal = False
 
     def _open_logs_folder(self):
-        log_dir = pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "Deskbar"
+        log_dir = (
+            pathlib.Path.home() / "Library" / "Logs" / "Deskbar"
+            if sys.platform == "darwin"
+            else pathlib.Path(os.environ.get("LOCALAPPDATA", str(pathlib.Path.home()))) / "Deskbar"
+        )
         try:
             log_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -4547,6 +4573,16 @@ class DeskbarWindow(QMainWindow):
             self.btn_version.setToolTip("Click to check for updates")
 
     def _settings(self, page):
+        if sys.platform == "darwin":
+            url_map = {
+                "bluetooth": "x-apple.systempreferences:com.apple.BluetoothSettings",
+                "sound": "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+                "display": "x-apple.systempreferences:com.apple.Displays-Settings.extension",
+            }
+            target = url_map.get(page, "x-apple.systempreferences:")
+            if not QDesktopServices.openUrl(QUrl(target)):
+                self._notice("macOS System Settings could not be opened", True)
+            return
         if not QDesktopServices.openUrl(QUrl(f"ms-settings:{page}")):
             self._notice("Windows Settings could not be opened", True)
 
