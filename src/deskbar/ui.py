@@ -503,7 +503,7 @@ class DeskbarWindow(QMainWindow):
         self.window_bar.setObjectName("Page")
         self.window_bar.setFixedHeight(44)
         bar = QHBoxLayout(self.window_bar)
-        bar.setContentsMargins(12, 0, 10, 0)
+        bar.setContentsMargins(12, 0, 12, 0)
         bar.setSpacing(8)
 
         self.btn_tab_controls = self._button("Controls", lambda: self._open_page(0), checkable=True, role="tab", tip="Controls · Ctrl+1")
@@ -592,7 +592,7 @@ class DeskbarWindow(QMainWindow):
         self.controls_main_page = QWidget()
         self.controls_main_page.setObjectName("Page")
         lay = QVBoxLayout(self.controls_main_page)
-        lay.setContentsMargins(12, 9, 12, 9)
+        lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(8)
 
         # 1. Display card
@@ -870,7 +870,7 @@ class DeskbarWindow(QMainWindow):
             icon_name="brightness",
             dark=True,
             accent=self._accent,
-            compact=True,
+            compact=False,
         )
         self.slider_rgb_brightness.setObjectName("LightingSlider")
         self.slider_rgb_brightness.setRange(5, 100)
@@ -951,7 +951,7 @@ class DeskbarWindow(QMainWindow):
         mixer_head.addWidget(self.mixer_output_label)
         mixer_page_lay.addLayout(mixer_head)
 
-        master_card, master_lay = self._card(margins=(11, 7, 11, 7), spacing=5)
+        master_card, master_lay = self._card(margins=(12, 8, 12, 8), spacing=6)
         master_head = QHBoxLayout()
         master_head.setSpacing(6)
         master_head.addWidget(label("Master", "rowTitle"))
@@ -964,7 +964,7 @@ class DeskbarWindow(QMainWindow):
         self.btn_mixer_master_mute.setAccessibleName("Mute master volume")
         master_head.addWidget(self.btn_mixer_master_mute)
         master_lay.addLayout(master_head)
-        self.slider_mixer_master = ClickSlider(Qt.Orientation.Horizontal, icon_name="volume_high", dark=True, accent=self._accent, compact=True)
+        self.slider_mixer_master = ClickSlider(Qt.Orientation.Horizontal, icon_name="volume_high", dark=True, accent=self._accent, compact=False)
         self.slider_mixer_master.setRange(0, 100)
         self.slider_mixer_master.setValue(0)
         self.slider_mixer_master.setAccessibleName("Master volume")
@@ -972,7 +972,7 @@ class DeskbarWindow(QMainWindow):
         master_lay.addWidget(self.slider_mixer_master)
         mixer_page_lay.addWidget(master_card)
 
-        self.app_mixer_container, apps_card_lay = self._card(margins=(11, 8, 11, 8), spacing=0)
+        self.app_mixer_container, apps_card_lay = self._card(margins=(12, 8, 12, 8), spacing=0)
         self.app_mixer_layout = QVBoxLayout()
         self.app_mixer_layout.setContentsMargins(0, 0, 0, 0)
         self.app_mixer_layout.setSpacing(6)
@@ -1003,7 +1003,7 @@ class DeskbarWindow(QMainWindow):
         disp_sub_head.addWidget(self.displays_count_label)
         disp_sub_lay.addLayout(disp_sub_head)
 
-        all_disp_card, all_disp_lay = self._card(margins=(11, 7, 11, 7), spacing=5)
+        all_disp_card, all_disp_lay = self._card(margins=(12, 8, 12, 8), spacing=6)
         all_disp_head = QHBoxLayout()
         all_disp_head.setSpacing(6)
         all_disp_head.addWidget(label("All displays", "rowTitle"))
@@ -1011,7 +1011,7 @@ class DeskbarWindow(QMainWindow):
         self.displays_master_value = label("—", "value")
         all_disp_head.addWidget(self.displays_master_value)
         all_disp_lay.addLayout(all_disp_head)
-        self.slider_displays_master = ClickSlider(Qt.Orientation.Horizontal, icon_name="brightness", dark=True, accent=self._accent, compact=True)
+        self.slider_displays_master = ClickSlider(Qt.Orientation.Horizontal, icon_name="brightness", dark=True, accent=self._accent, compact=False)
         self.slider_displays_master.setRange(0, 100)
         self.slider_displays_master.setValue(self.display_mgr.get_brightness())
         self.slider_displays_master.setAccessibleName("All displays brightness")
@@ -1019,7 +1019,7 @@ class DeskbarWindow(QMainWindow):
         all_disp_lay.addWidget(self.slider_displays_master)
         disp_sub_lay.addWidget(all_disp_card)
 
-        self.monitors_container, mons_card_lay = self._card(margins=(11, 8, 11, 8), spacing=0)
+        self.monitors_container, mons_card_lay = self._card(margins=(12, 8, 12, 8), spacing=0)
         self.monitors_layout = QVBoxLayout()
         self.monitors_layout.setContentsMargins(0, 0, 0, 0)
         self.monitors_layout.setSpacing(7)
@@ -1035,7 +1035,7 @@ class DeskbarWindow(QMainWindow):
         self.displays_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
     def _build_performance(self):
-        lay = self._scroll_page(margins=(12, 9, 12, 9), spacing=8)
+        lay = self._scroll_page(margins=(12, 8, 12, 8), spacing=8)
 
         # Compute card (CPU + GPU bento mini-cards + Memory)
         compute_card, compute_lay = self._card(margins=(12, 8, 12, 8), spacing=6)
@@ -1048,7 +1048,7 @@ class DeskbarWindow(QMainWindow):
         cpu_tile = QFrame()
         cpu_tile.setProperty("role", "bentoTile")
         cpu_box_lay = QVBoxLayout(cpu_tile)
-        cpu_box_lay.setContentsMargins(9, 7, 9, 7)
+        cpu_box_lay.setContentsMargins(10, 7, 10, 7)
         cpu_box_lay.setSpacing(4)
         cpu_head = QHBoxLayout()
         cpu_head.setSpacing(6)
@@ -1070,7 +1070,7 @@ class DeskbarWindow(QMainWindow):
         self.gpu_widget = QFrame()
         self.gpu_widget.setProperty("role", "bentoTile")
         gpu_lay = QVBoxLayout(self.gpu_widget)
-        gpu_lay.setContentsMargins(9, 7, 9, 7)
+        gpu_lay.setContentsMargins(10, 7, 10, 7)
         gpu_lay.setSpacing(4)
         gpu_head = QHBoxLayout()
         gpu_head.setSpacing(6)
@@ -1121,7 +1121,7 @@ class DeskbarWindow(QMainWindow):
             ph.setObjectName("Page")
             ph.setFixedHeight(self._row_height(33))
             pv = QVBoxLayout(ph)
-            pv.setContentsMargins(6, 3, 6, 3)
+            pv.setContentsMargins(0, 3, 0, 3)
             pv.setSpacing(4)
             pv.addWidget(label("Loading drives…" if i == 0 else " ", "muted"))
             bar = SmoothProgressBar(dark=True, accent=self._accent, semantic_mode="storage")
@@ -1154,10 +1154,10 @@ class DeskbarWindow(QMainWindow):
         lay.addStretch()
 
     def _build_settings(self):
-        lay = self._scroll_page(margins=(12, 6, 12, 6), spacing=5)
+        lay = self._scroll_page(margins=(12, 6, 12, 6), spacing=6)
 
         # General card
-        gen_card, gen_lay = self._card(margins=(12, 5, 12, 5), spacing=3)
+        gen_card, gen_lay = self._card(margins=(12, 6, 12, 6), spacing=4)
         gen_lay.addWidget(label("General", "section"))
 
         self.btn_startup = ToggleSwitch(accent=self._accent)
@@ -1210,7 +1210,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(gen_card)
 
         # Wallpaper card
-        wall_card, wall_lay = self._card(margins=(12, 5, 12, 5), spacing=4)
+        wall_card, wall_lay = self._card(margins=(12, 6, 12, 6), spacing=4)
         wall_head = QHBoxLayout()
         wall_head.setSpacing(8)
         wall_head.addWidget(label("Wallpaper", "section"))
@@ -1226,7 +1226,7 @@ class DeskbarWindow(QMainWindow):
         pal = self.rgb_engine.active_profile.colors if self.rgb_engine.active_profile.colors else None
         for name, style in (("Aurora", "aurora_mesh"), ("Horizon", "solar_horizon"), ("Grid", "cyber_grid"), ("Rings", "prism_rings")):
             w_btn = WallpaperTile(name, style, palette=pal, dark=True, accent=self._accent)
-            w_btn.setFixedHeight(36)
+            w_btn.setFixedHeight(34)
             w_btn.clicked.connect(lambda checked=False, s=style: self._wallpaper(s))
             self.wallpaper_buttons.append(w_btn)
             wall_row.addWidget(w_btn, 1)
@@ -1239,7 +1239,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(self.lighting_apps_divider)
 
         # Lighting apps card
-        self.lighting_apps_section, app_lay = self._card(margins=(12, 5, 12, 5), spacing=3)
+        self.lighting_apps_section, app_lay = self._card(margins=(12, 6, 12, 6), spacing=3)
         app_head = QHBoxLayout()
         app_head.setSpacing(8)
         app_head.addWidget(label("Lighting apps", "section"))
@@ -1252,14 +1252,14 @@ class DeskbarWindow(QMainWindow):
         self.razer_status = label("Not running", "muted")
         self.btn_stop_razer = self._button("Stop", lambda: self._stop_vendor(True, False), role="subtle", tip="Stop Razer utilities and services")
         self.btn_stop_razer.setFixedWidth(58)
-        self.btn_stop_razer.setMinimumHeight(24)
+        self.btn_stop_razer.setMinimumHeight(22)
         self.razer_row = self._setting_row("Razer", self.razer_status, self.btn_stop_razer)
         app_lay.addWidget(self.razer_row)
 
         self.msi_status = label("Not running", "muted")
         self.btn_stop_msi = self._button("Stop", lambda: self._stop_vendor(False, True), role="subtle", tip="Stop MSI Mystic Light utilities and services")
         self.btn_stop_msi.setFixedWidth(58)
-        self.btn_stop_msi.setMinimumHeight(24)
+        self.btn_stop_msi.setMinimumHeight(22)
         self.msi_row = self._setting_row("MSI", self.msi_status, self.btn_stop_msi)
         app_lay.addWidget(self.msi_row)
         lay.addWidget(self.lighting_apps_section)
@@ -3136,7 +3136,7 @@ class DeskbarWindow(QMainWindow):
                 row_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
                 row_btn.setFlat(True)
                 vbox = QVBoxLayout(row_btn)
-                vbox.setContentsMargins(6, 3, 6, 3)
+                vbox.setContentsMargins(0, 3, 0, 3)
                 vbox.setSpacing(4)
                 top = QHBoxLayout()
                 top.setSpacing(8)

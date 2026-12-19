@@ -443,7 +443,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: {t['pill_bg']};
             border: 1px solid {t['pill_border']};
             border-radius: 6px;
-            padding: 2px 8px;
+            padding: 1px 7px;
             font-size: 11px;
             font-weight: 600;
             color: {t['muted']};

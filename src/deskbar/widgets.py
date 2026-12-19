@@ -1416,7 +1416,7 @@ class ClickSlider(QSlider):
         self._hover = 0.0
         self._hover_spring = SpringValue(0.0, response=0.10, parent=self, epsilon=0.01)
         self._hover_spring.value_changed.connect(self._on_hover)
-        self.setFixedHeight(18 if self.compact else 22)
+        self.setFixedHeight(20 if self.compact else 22)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def _on_hover(self, value: float):
@@ -1497,7 +1497,7 @@ class ClickSlider(QSlider):
         track_col = _token_color(t["groove"])
         border_col = _token_color(t["border"])
         p.setBrush(track_col)
-        p.setPen(QPen(border_col, 1.0))
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect, rad, rad)
 
         span = max(1, self.maximum() - self.minimum())
@@ -1529,14 +1529,14 @@ class ClickSlider(QSlider):
             if fill_w >= rect.height() + 5.0 and self.isEnabled():
                 notch_h = rect.height() * (0.50 if (self._hover > 0.25 or self.isSliderDown()) else 0.42)
                 notch_w = 2.5
-                notch_x = rect.left() + fill_w - 6.5
+                notch_x = rect.left() + fill_w - 7.0
                 notch_y = rect.center().y() - notch_h / 2.0
                 notch_col = QColor(17, 24, 39, 85 if self._hover > 0.25 else 55) if self.dark else QColor(255, 255, 255, 165)
                 p.setBrush(notch_col)
                 p.drawRoundedRect(QRectF(notch_x, notch_y, notch_w, notch_h), notch_w / 2.0, notch_w / 2.0)
 
         if self.icon_name:
-            icon_sz = 10.5 if self.compact else 12.0
+            icon_sz = 11.0 if self.compact else 12.0
             glyph_rect = QRectF(
                 rect.left() + (rect.height() - icon_sz) / 2.0,
                 rect.center().y() - icon_sz / 2.0,
@@ -1550,6 +1550,9 @@ class ClickSlider(QSlider):
             _draw_vector_glyph(p, self.icon_name, glyph_col, glyph_rect)
 
         p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(border_col, 1.0))
+        p.drawRoundedRect(rect, rad, rad)
         p.end()
 
 
