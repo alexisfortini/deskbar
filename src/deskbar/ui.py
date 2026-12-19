@@ -157,9 +157,9 @@ def parse_hotkey(spec: str) -> tuple[int, int] | None:
             mods |= _MOD_CONTROL
         elif part == "SHIFT":
             mods |= _MOD_SHIFT
-        elif part == "ALT":
+        elif part in ("ALT", "OPTION", "OPT"):
             mods |= _MOD_ALT
-        elif part in ("WIN", "SUPER", "META"):
+        elif part in ("WIN", "SUPER", "META", "CMD", "COMMAND"):
             mods |= _MOD_WIN
         else:
             return None
@@ -177,7 +177,31 @@ def format_countdown(remaining_seconds: float) -> str:
     return f"{mins}m"
 
 
-def create_tray_icon(awake: bool = False, accent: str = "#0A84FF") -> QIcon:
+def create_tray_icon(awake: bool = False, accent: str = "#0A84FF", *, template: bool = False) -> QIcon:
+    if template and sys.platform == "darwin":
+        pix = QPixmap(44, 44)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = QColor(0, 0, 0, 255)
+        faint = QColor(0, 0, 0, 120)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(faint)
+        p.drawRoundedRect(QRectF(4, 11, 36, 6), 3.0, 3.0)
+        p.setBrush(ink)
+        p.drawRoundedRect(QRectF(4, 11, 20, 6), 3.0, 3.0)
+        p.drawEllipse(QRectF(20.0, 8.5, 11.0, 11.0))
+        p.setBrush(faint)
+        p.drawRoundedRect(QRectF(4, 27, 36, 6), 3.0, 3.0)
+        p.setBrush(ink)
+        p.drawRoundedRect(QRectF(4, 27, 27, 6), 3.0, 3.0)
+        p.drawEllipse(QRectF(27.0, 24.5, 11.0, 11.0))
+        if awake:
+            p.drawEllipse(QRectF(34.0, 4.0, 7.5, 7.5))
+        p.end()
+        icon = QIcon(pix)
+        icon.setIsMask(True)
+        return icon
     ico = icon_path()
     base_pix: QPixmap | None = None
     if ico.exists():
@@ -311,6 +335,7 @@ class DeskbarWindow(QMainWindow):
         self._backdrop_pending = False
         self._identity_hwnd = None
         self._native_hooks_hwnd: int | None = None
+        self._mac_hotkey = None
         self._hotkey_registered = False
         self._wts_registered = False
         self._dark = None
@@ -1202,7 +1227,7 @@ class DeskbarWindow(QMainWindow):
         sc_lay.addWidget(self.btn_hotkey)
         self.hotkey_subtitle = label("Show or hide from anywhere", "muted")
         self.hotkey_row = self._setting_row("Global shortcut", self.hotkey_subtitle, shortcut_ctrl, divider=True)
-        if is_mac:
+        if sys.platform not in ("win32", "darwin"):
             self.hotkey_row.hide()
         gen_lay.addWidget(self.hotkey_row)
 
@@ -1428,8 +1453,15 @@ class DeskbarWindow(QMainWindow):
         self.onboarding_icon = QLabel()
         self.onboarding_icon.setFixedSize(13, 13)
         ol.addWidget(self.onboarding_icon)
-        hotkey_txt = str(getattr(self.config, "hotkey", "Ctrl+Shift+Space") or "Ctrl+Shift+Space")
-        self.onboarding_label = label(f"Press {hotkey_txt} anytime to open Deskbar", "rowTitle")
+        if sys.platform == "darwin":
+            if getattr(self.config, "hotkey_enabled", False):
+                hotkey_txt = str(getattr(self.config, "hotkey", "Ctrl+Shift+Space") or "Ctrl+Shift+Space")
+                self.onboarding_label = label(f"Press {hotkey_txt} or click the menu bar icon", "rowTitle")
+            else:
+                self.onboarding_label = label("Click the Deskbar icon in the menu bar anytime", "rowTitle")
+        else:
+            hotkey_txt = str(getattr(self.config, "hotkey", "Ctrl+Shift+Space") or "Ctrl+Shift+Space")
+            self.onboarding_label = label(f"Press {hotkey_txt} anytime to open Deskbar", "rowTitle")
         ol.addWidget(self.onboarding_label, 1)
         self.btn_onboarding_dismiss = self._button("Got it", self._dismiss_onboarding, role="toastUndo", tip="Dismiss tip")
         self.btn_onboarding_dismiss.setMinimumHeight(20)
@@ -1450,8 +1482,15 @@ class DeskbarWindow(QMainWindow):
             return
         if (hasattr(self, "toast_bar") and self.toast_bar.isVisible()) or (hasattr(self, "lbl_error") and self.lbl_error.isVisible()):
             return
-        hotkey_txt = str(getattr(self.config, "hotkey", "Ctrl+Shift+Space") or "Ctrl+Shift+Space")
-        self.onboarding_label.setText(f"Press {hotkey_txt} anytime to open Deskbar")
+        if sys.platform == "darwin":
+            if getattr(self.config, "hotkey_enabled", False):
+                hotkey_txt = str(getattr(self.config, "hotkey", "Ctrl+Shift+Space") or "Ctrl+Shift+Space")
+                self.onboarding_label.setText(f"Press {hotkey_txt} or click the menu bar icon")
+            else:
+                self.onboarding_label.setText("Click the Deskbar icon in the menu bar anytime")
+        else:
+            hotkey_txt = str(getattr(self.config, "hotkey", "Ctrl+Shift+Space") or "Ctrl+Shift+Space")
+            self.onboarding_label.setText(f"Press {hotkey_txt} anytime to open Deskbar")
         self._position_onboarding()
         self.onboarding_bar.show()
         self.onboarding_bar.raise_()
@@ -1725,15 +1764,46 @@ class DeskbarWindow(QMainWindow):
             logging.getLogger(__name__).info("Window frame: %s%s", result.mode, f" ({result.error})" if result.error else "")
         self._backdrop = result
 
+    def _on_macos_hotkey(self):
+        if not self._closing:
+            self._dismiss_onboarding()
+            if not self.isVisible():
+                self.position_near_tray()
+            self.toggle_hud(animate=False)
+
     def _ensure_startup_hooks(self):
-        if self.preview or self._closing or sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        if self.preview or self._closing or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        if sys.platform == "darwin":
+            self._ensure_native_hooks()
+            return
+        if sys.platform != "win32":
             return
         hwnd = int(self.winId())
         if hwnd:
             self._ensure_native_hooks(hwnd)
 
     def _ensure_native_hooks(self, hwnd: int | None = None):
-        if self.preview or self._closing or sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        if self.preview or self._closing or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        if sys.platform == "darwin":
+            if self.config.hotkey_enabled and not self._hotkey_registered:
+                try:
+                    from .macos_hotkey import MacOSGlobalHotkey
+
+                    if self._mac_hotkey is None:
+                        self._mac_hotkey = MacOSGlobalHotkey()
+                    ok = self._mac_hotkey.register(
+                        self.config.hotkey,
+                        lambda: QTimer.singleShot(0, self._on_macos_hotkey),
+                    )
+                    self._hotkey_registered = ok
+                    if not ok:
+                        logging.getLogger(__name__).warning("Global shortcut %s could not be registered", self.config.hotkey)
+                except Exception:
+                    logging.getLogger(__name__).exception("macOS hotkey setup failed")
+            return
+        if sys.platform != "win32":
             return
         if hwnd is None:
             if not self.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
@@ -1771,6 +1841,11 @@ class DeskbarWindow(QMainWindow):
                     pass
 
     def _unregister_native_hooks(self):
+        if sys.platform == "darwin" and self._mac_hotkey is not None:
+            try:
+                self._mac_hotkey.unregister()
+            except Exception:
+                pass
         hwnd = self._native_hooks_hwnd
         if sys.platform == "win32" and hwnd:
             if self._hotkey_registered:
@@ -2329,7 +2404,7 @@ class DeskbarWindow(QMainWindow):
             return
         awake = bool(self.display_mgr.caffeine_active) or bool(self.config.caffeine_enabled and "awake" not in self._jobs)
         t = tokens(bool(self._dark), self._accent, high_contrast=self._high_contrast)
-        self.tray.setIcon(create_tray_icon(awake=awake, accent=t["accent"]))
+        self.tray.setIcon(create_tray_icon(awake=awake, accent=t["accent"], template=(sys.platform == "darwin")))
         if awake and self._awake_until is not None:
             rem = max(1.0, self._awake_until - time.monotonic())
             self.tray.setToolTip(f"Deskbar · Awake ({format_countdown(rem)} left)")
@@ -3578,6 +3653,9 @@ class DeskbarWindow(QMainWindow):
             except Exception:
                 pass
             self._hotkey_registered = False
+        elif sys.platform == "darwin" and self._mac_hotkey is not None:
+            self._mac_hotkey.unregister()
+            self._hotkey_registered = False
 
         self.config.hotkey = chord
         self.config.hotkey_enabled = True
@@ -3585,7 +3663,7 @@ class DeskbarWindow(QMainWindow):
         self.btn_hotkey.setChecked(True)
         self.btn_hotkey.setToolTip(f"Toggle Deskbar from anywhere with {chord}")
 
-        if not self.preview and sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        if not self.preview and sys.platform in ("win32", "darwin") and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             self._ensure_native_hooks()
             if not self._hotkey_registered:
                 self.config.hotkey = prev_chord
@@ -3604,7 +3682,7 @@ class DeskbarWindow(QMainWindow):
             self.config.save()
             if enabled:
                 self._ensure_native_hooks()
-                if not self._hotkey_registered and sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+                if not self._hotkey_registered and sys.platform in ("win32", "darwin") and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
                     self.config.hotkey_enabled = False
                     self.config.save()
                     self.btn_hotkey.blockSignals(True)
@@ -3618,6 +3696,8 @@ class DeskbarWindow(QMainWindow):
                         ctypes.windll.user32.UnregisterHotKey(wintypes.HWND(hwnd), _HOTKEY_ID)
                     except Exception:
                         pass
+                elif sys.platform == "darwin" and self._mac_hotkey is not None:
+                    self._mac_hotkey.unregister()
                 self._hotkey_registered = False
 
     def _network_result(self, result, failed):
@@ -4593,13 +4673,19 @@ class DeskbarWindow(QMainWindow):
             self._mute()
 
     def _setup_tray(self):
-        self.tray = QSystemTrayIcon(create_tray_icon(), self)
+        self.tray = QSystemTrayIcon(create_tray_icon(template=(sys.platform == "darwin")), self)
         self.tray.setToolTip("Deskbar")
         menu = QMenu(self)
+
+        def _open_from_tray(page=None):
+            if sys.platform == "darwin" and not self.isVisible():
+                self.position_near_tray()
+            self._show_hud(page, animate=True)
+
         for title, callback in (
-            ("Open Deskbar", lambda: self._show_hud(animate=True)),
-            ("Performance", lambda: self._show_hud(1, animate=True)),
-            ("Settings", lambda: self._show_hud(2, animate=True)),
+            ("Open Deskbar", lambda: _open_from_tray()),
+            ("Performance", lambda: _open_from_tray(1)),
+            ("Settings", lambda: _open_from_tray(2)),
             ("Pause / resume lighting", lambda: self._toggle_rgb(not self.rgb_engine.rgb_enabled)),
         ):
             action = QAction(title, self)
@@ -4652,6 +4738,8 @@ class DeskbarWindow(QMainWindow):
                     self.setWindowOpacity(1.0)
                     self.move(target_pos)
                     self.showNormal()
+                    if sys.platform == "darwin":
+                        self.move(target_pos)
             else:
                 self.setWindowOpacity(1.0)
                 if self._resting_pos is not None:
@@ -4755,7 +4843,7 @@ class DeskbarWindow(QMainWindow):
             max_x = max(min_x, area.right() - self.width() - 12)
             min_y = area.top() + 12
             max_y = max(min_y, area.bottom() - self.height() - 12)
-            top_docked = (area.top() - geo.top()) > 24
+            top_docked = (sys.platform == "darwin") or ((area.top() - geo.top()) > 24)
             left_docked = (area.left() - geo.left()) > 24
             if not tray_rect.isNull():
                 x = max(min_x, min(max_x, tray_center.x() - self.width() // 2))

@@ -176,9 +176,17 @@ class StartupManager:
             plist_path = _macos_launch_agent_path()
             if enabled:
                 plist_path.parent.mkdir(parents=True, exist_ok=True)
+                exe = Path(sys.executable)
+                # Preserve venv python symlink so LaunchAgent runs inside the venv.
+                exe_path = str(exe.parent.resolve() / exe.name)
+                prog_args = (
+                    [exe_path, "--startup"]
+                    if getattr(sys, "frozen", False)
+                    else [exe_path, "-B", "-m", "deskbar", "--startup"]
+                )
                 payload = {
                     "Label": "com.deskbar.app",
-                    "ProgramArguments": [str(Path(sys.executable).resolve()), "-B", "-m", "deskbar", "--startup"],
+                    "ProgramArguments": prog_args,
                     "RunAtLoad": True,
                 }
                 with plist_path.open("wb") as fh:

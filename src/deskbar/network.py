@@ -188,10 +188,47 @@ class Adapter:
     default_route: bool = False
 
 
+def _parse_macos_ifconfig_active(raw: str) -> set[str]:
+    """Return interface names whose `ifconfig` block reports `status: active`."""
+    active: set[str] = set()
+    cur_dev = ""
+    for line in str(raw or "").splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            cur_dev = line.split(":", 1)[0].strip()
+        elif cur_dev and re.search(r"\bstatus:\s*active\b", line, re.IGNORECASE):
+            active.add(cur_dev)
+    return active
+
+
+def _parse_macos_service_order(raw: str) -> tuple[list[str], dict[str, str]]:
+    """Parse `networksetup -listnetworkserviceorder` into (enabled_order, device->service)."""
+    order: list[str] = []
+    dev_to_service: dict[str, str] = {}
+    cur_service = ""
+    for line in str(raw or "").splitlines():
+        s = line.strip()
+        m_svc = re.match(r"^\(\d+\)\s+(.+)$", s)
+        if m_svc:
+            cur_service = m_svc.group(1).strip()
+            order.append(cur_service)
+            continue
+        if s.startswith("(*)"):
+            cur_service = ""
+            continue
+        if cur_service:
+            m_dev = re.search(r"\bDevice:\s*([^,\s)]+)", s)
+            if m_dev:
+                dev_to_service[m_dev.group(1).strip()] = cur_service
+                cur_service = ""
+    return order, dev_to_service
+
+
 def parse_macos_hardware_ports(
     raw: str,
     default_dev: str,
     if_stats: dict,
+    active_devs: set[str] | None = None,
+    dev_to_service: dict[str, str] | None = None,
 ) -> tuple[list["Adapter"], dict[int, str]]:
     """Parse `networksetup -listallhardwareports` into (adapters, index->service_name)."""
     adapters: list[Adapter] = []
@@ -212,8 +249,18 @@ def parse_macos_hardware_ports(
             else:
                 cur_port = ""
                 continue
+            if dev_to_service is not None:
+                service_name = dev_to_service.get(dev)
+                if not service_name:
+                    cur_port = ""
+                    continue
+            else:
+                service_name = cur_port
             stat = if_stats.get(dev)
-            connected = bool(stat.isup) if stat is not None else False
+            if active_devs is not None:
+                connected = dev in active_devs
+            else:
+                connected = bool(stat.isup) if stat is not None else False
             speed_mbps = getattr(stat, "speed", 0) if stat is not None else 0
             adapters.append(
                 Adapter(
@@ -225,7 +272,7 @@ def parse_macos_hardware_ports(
                     default_route=connected and bool(default_dev) and dev == default_dev,
                 )
             )
-            services[idx] = cur_port
+            services[idx] = service_name
             idx += 1
             cur_port = ""
     return adapters, services
@@ -260,23 +307,36 @@ class NetworkManager:
                 default_dev = m.group(1).strip()
         except Exception:
             pass
+        order: list[str] = []
+        dev_to_service: dict[str, str] | None = None
+        try:
+            order_out = subprocess.run(
+                ["networksetup", "-listnetworkserviceorder"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            ).stdout
+            order, dev_to_service = _parse_macos_service_order(order_out)
+        except Exception:
+            pass
+        active_devs: set[str] | None = None
+        try:
+            if_out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=3).stdout
+            active_devs = _parse_macos_ifconfig_active(if_out)
+        except Exception:
+            pass
         stats = psutil.net_if_stats()
-        adapters, services = parse_macos_hardware_ports(raw_ports, default_dev, stats)
+        adapters, services = parse_macos_hardware_ports(
+            raw_ports,
+            default_dev,
+            stats,
+            active_devs=active_devs,
+            dev_to_service=dev_to_service,
+        )
         self.adapters = adapters
         self._macos_service_names = services
-        if not self._macos_original_order and services:
-            try:
-                order_out = subprocess.run(
-                    ["networksetup", "-listnetworkserviceorder"],
-                    capture_output=True,
-                    text=True,
-                    timeout=3,
-                ).stdout
-                parsed = re.findall(r"^\(\d+\)\s+(.+)$", order_out, re.MULTILINE)
-                if parsed:
-                    self._macos_original_order = [p.strip() for p in parsed]
-            except Exception:
-                pass
+        if not self._macos_original_order and order:
+            self._macos_original_order = list(order)
         self._last_scan = time.monotonic()
 
     def _refresh_adapters(self):

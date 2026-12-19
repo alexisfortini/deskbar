@@ -52,7 +52,10 @@ class WallpaperManager:
                     text=True,
                     timeout=5,
                 )
-                return res.stdout.strip() if res.returncode == 0 else ""
+                if res.returncode != 0:
+                    return ""
+                out = res.stdout.strip()
+                return "" if not out or out.lower() == "missing value" else out
             except Exception:
                 return ""
         if sys.platform != "win32":
@@ -199,6 +202,7 @@ class WallpaperManager:
         img.close()
         gc.collect()
         if not self.set_wallpaper_file(out_path):
-            raise OSError("Windows could not apply the wallpaper")
+            os_name = "macOS" if sys.platform == "darwin" else "Windows"
+            raise OSError(f"{os_name} could not apply the wallpaper")
         gc.collect()
         return out_path

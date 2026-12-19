@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -23,6 +24,7 @@ class DisplayTests(unittest.TestCase):
         with patch('deskbar.display_power.threading.Thread'):
             return DisplayPowerManager()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows COM brightness backend")
     def test_failed_brightness_keeps_confirmed_value(self):
         manager=self.manager()
         manager._brightness_cached=66
@@ -37,6 +39,7 @@ class DisplayTests(unittest.TestCase):
         self.assertEqual(manager.get_brightness(),66)
         self.assertIn('disconnected',manager.last_error)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows COM brightness probe")
     def test_desktop_probe_skips_wmi_and_syncs_multiple_methods(self):
         manager=self.manager()
         fake_api=Mock()
@@ -60,6 +63,7 @@ class DisplayTests(unittest.TestCase):
         with patch('deskbar.display_power.subprocess.run',side_effect=subprocess.CalledProcessError(1,'powercfg')):
             self.assertFalse(manager.set_sleep_timeout_minutes(30))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows SetThreadExecutionState")
     def test_caffeine_state_changes_only_after_windows_accepts(self):
         manager=self.manager()
         function=Mock(return_value=0)
@@ -94,6 +98,7 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compute_dpi_scale_relative(133, -2, 2)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows CCD display scaling")
     def test_display_scale_merge_and_set_monitor_scale_single_and_multi(self):
         manager = self.manager()
         scales = [

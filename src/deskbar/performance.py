@@ -385,6 +385,34 @@ def _volume_label(mountpoint: str) -> str:
         return ""
 
 
+def parse_macos_gpu_ioreg(raw: str, total_mem_bytes: int) -> Optional[GpuStats]:
+    """Parse `ioreg -r -d 1 -w 0 -c IOAccelerator` output into Apple Silicon GpuStats."""
+    text = str(raw or "")
+    if not text:
+        return None
+    stats_m = re.search(r'"PerformanceStatistics"\s*=\s*\{([^}]+)\}', text)
+    if not stats_m:
+        return None
+    body = stats_m.group(1)
+    util_m = re.search(r'"Device Utilization %"\s*=\s*(\d+)', body)
+    if not util_m:
+        util_m = re.search(r'"Renderer Utilization %"\s*=\s*(\d+)', body)
+    util_pct = max(0, min(100, int(util_m.group(1)))) if util_m else 0
+    mem_m = re.search(r'"In use system memory"\s*=\s*(\d+)', body)
+    if not mem_m or int(mem_m.group(1)) == 0:
+        mem_m = re.search(r'"Alloc system memory"\s*=\s*(\d+)', body)
+    used_bytes = int(mem_m.group(1)) if mem_m else 0
+    model_m = re.search(r'"model"\s*=\s*"([^"]+)"', text)
+    raw_model = model_m.group(1).strip() if model_m else "Apple Silicon GPU"
+    return GpuStats(
+        name=clean_gpu_name(raw_model),
+        utilization_pct=util_pct,
+        vram_used_gb=max(0.0, used_bytes / (1024.0**3)),
+        vram_total_gb=max(0.0, float(total_mem_bytes) / (1024.0**3)),
+        temp_c=None,
+    )
+
+
 def _filter_macos_partitions(partitions) -> list[tuple[str, str, str]]:
     """Filter psutil partitions on macOS into (letter, label, mountpoint) tuples."""
     selected: list[tuple[str, str, str]] = []
@@ -578,6 +606,19 @@ class PerformanceMonitor:
             return None
 
     def _read_gpu(self) -> Optional[GpuStats]:
+        if sys.platform == "darwin":
+            try:
+                res = subprocess.run(
+                    ["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
+                )
+                if res.returncode == 0:
+                    return parse_macos_gpu_ioreg(res.stdout, psutil.virtual_memory().total)
+            except Exception:
+                return None
+            return None
         if sys.platform != "win32":
             return None
         with self._gpu_lock:
@@ -608,8 +649,9 @@ class PerformanceMonitor:
         drives: List[DriveStats] = []
         if sys.platform == "darwin":
             for letter, label, mp in _filter_macos_partitions(psutil.disk_partitions(all=False)):
+                usage_path = "/System/Volumes/Data" if mp == "/" and os.path.exists("/System/Volumes/Data") else mp
                 try:
-                    usage = psutil.disk_usage(mp)
+                    usage = psutil.disk_usage(usage_path)
                 except OSError:
                     continue
                 if usage.total <= 0:
@@ -872,13 +914,14 @@ class PerformanceMonitor:
         else:
             gpu = self._last_gpu
         sync_tasks = self._read_sync_tasks(force=refresh_tasks) if include_sync else list(self._sync_tasks)
+        mem_used = (vm.total - vm.available) if sys.platform == "darwin" else vm.used
         return PerformanceSnapshot(
             cpu_name=self._cpu_name,
             cpu_pct=cpu_pct,
             cpu_cores=cores,
             cpu_freq_ghz=freq_ghz,
             gpu=gpu,
-            memory_used_gb=vm.used / (1024.0**3),
+            memory_used_gb=mem_used / (1024.0**3),
             memory_total_gb=vm.total / (1024.0**3),
             memory_pct=max(0, min(100, int(round(vm.percent)))),
             drives=self._read_drives(),

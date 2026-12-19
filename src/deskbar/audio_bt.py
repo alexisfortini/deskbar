@@ -10,18 +10,19 @@ import subprocess
 import sys
 import time
 import warnings
-from ctypes import HRESULT, POINTER, Structure, byref, c_float, c_int, c_uint, c_void_p, c_wchar_p
+from ctypes import POINTER, Structure, byref, c_float, c_int, c_uint, c_void_p, c_wchar_p
 from dataclasses import dataclass
 from typing import List, Optional
 
 if sys.platform == "win32":
+    from ctypes import HRESULT
     from ctypes.wintypes import BOOL, DWORD, LPCWSTR, ULONG
     import comtypes
     from comtypes import COMMETHOD, GUID, IUnknown
     from pycaw.constants import CLSID_MMDeviceEnumerator
     from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume, IMMDeviceEnumerator
 else:
-    BOOL = DWORD = LPCWSTR = ULONG = None  # type: ignore[assignment]
+    HRESULT = BOOL = DWORD = LPCWSTR = ULONG = None  # type: ignore[assignment]
     comtypes = None  # type: ignore[assignment]
     AudioUtilities = IAudioEndpointVolume = IMMDeviceEnumerator = None  # type: ignore[assignment]
 
@@ -341,12 +342,51 @@ def parse_macos_audio_devices(raw_json: str) -> tuple[List[AudioDeviceItem], Lis
     return outputs, inputs
 
 
+_MAC_BT_AUDIO_MINOR_TYPES = ("headphone", "headset", "speaker", "earbud", "audio", "handsfree")
+_MAC_BT_AUDIO_NAME_HINTS = ("airpods", "beats", "buds", "sony", "bose", "sennheiser", "jabra", "jbl", "homepod")
+
+
+def parse_macos_bluetooth_audio(raw_json: str) -> list[tuple[str, str, bool]]:
+    """Parse `system_profiler SPBluetoothDataType -json` into (name, mac_addr, is_connected) audio entries."""
+    results: list[tuple[str, str, bool]] = []
+    seen_addrs: set[str] = set()
+    try:
+        payload = json.loads(raw_json or "{}")
+    except (ValueError, TypeError):
+        return results
+    for block in payload.get("SPBluetoothDataType") or []:
+        for key, connected in (("device_connected", True), ("device_not_connected", False)):
+            entries = block.get(key) or []
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                for name, props in entry.items():
+                    if not isinstance(props, dict):
+                        continue
+                    addr = str(props.get("device_address") or "").strip()
+                    if not addr or addr.lower() in seen_addrs:
+                        continue
+                    minor = str(props.get("device_minorType") or "").lower()
+                    name_low = str(name or "").lower()
+                    is_audio = any(tok in minor for tok in _MAC_BT_AUDIO_MINOR_TYPES) or (
+                        not minor and any(tok in name_low for tok in _MAC_BT_AUDIO_NAME_HINTS)
+                    )
+                    if not is_audio:
+                        continue
+                    seen_addrs.add(addr.lower())
+                    results.append((str(name).strip(), addr, connected))
+    return results
+
+
 class AudioBluetoothManager:
     """Manages instant Bluetooth audio Connect/Disconnect, Default Output switching, and Master Volume."""
 
     _mac_audio_cache: Optional[tuple[List[AudioDeviceItem], List[AudioDeviceItem]]] = None
     _mac_audio_cache_at: float = -60.0
     _mac_prev_input_vol: int = 100
+
+    def __init__(self) -> None:
+        self._mac_bt_addresses: dict[str, str] = {}
 
     def _macos_volume_settings(self) -> tuple[Optional[int], Optional[int], bool]:
         try:
@@ -373,9 +413,42 @@ class AudioBluetoothManager:
                 text=True,
                 timeout=5,
             )
-            parsed = parse_macos_audio_devices(res.stdout) if res.returncode == 0 else ([], [])
+            outs, ins = parse_macos_audio_devices(res.stdout) if res.returncode == 0 else ([], [])
         except Exception:
-            parsed = ([], [])
+            outs, ins = [], []
+        try:
+            bt_res = subprocess.run(
+                ["system_profiler", "SPBluetoothDataType", "-json"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if bt_res.returncode == 0:
+                bt_items = parse_macos_bluetooth_audio(bt_res.stdout)
+                addr_map = dict(getattr(self, "_mac_bt_addresses", {}))
+                existing_names = {d.name.lower() for d in outs}
+                for name, addr, is_conn in bt_items:
+                    addr_map[name.lower()] = addr
+                    if not is_conn and name.lower() not in existing_names:
+                        outs.append(
+                            AudioDeviceItem(
+                                id=f"mac-bt:{addr}",
+                                name=name,
+                                short_name=name,
+                                is_connected=False,
+                                is_default=False,
+                                is_bluetooth=True,
+                                category="bluetooth",
+                                raw_name=name,
+                                bt_group=addr.lower(),
+                            )
+                        )
+                        existing_names.add(name.lower())
+                self._mac_bt_addresses = addr_map
+                outs.sort(key=lambda x: (not x.is_default, not x.is_connected, not x.is_bluetooth, x.name.lower()))
+        except Exception:
+            pass
+        parsed = (outs, ins)
         self._mac_audio_cache = parsed
         self._mac_audio_cache_at = now
         return parsed
@@ -492,6 +565,50 @@ class AudioBluetoothManager:
         Triggers native Windows CoreAudio KSPROPERTY_ONESHOT_RECONNECT / DISCONNECT
         on all matching Bluetooth endpoints (A2DP + HFP) and sets as default output when connecting.
         """
+        if sys.platform == "darwin":
+            if not shutil.which("blueutil"):
+                return False
+            addr = ""
+            target_name = ""
+            if device_id.startswith("mac-bt:"):
+                addr = device_id.split(":", 1)[1].strip()
+            else:
+                target_name = device_id.split(":", 1)[1].strip() if ":" in device_id else device_id.strip()
+                addr_map = getattr(self, "_mac_bt_addresses", {})
+                addr = addr_map.get(target_name.lower(), "")
+                if not addr:
+                    self._macos_devices(force=True)
+                    addr = getattr(self, "_mac_bt_addresses", {}).get(target_name.lower(), "")
+            if not addr:
+                return False
+            try:
+                res = subprocess.run(
+                    ["blueutil", "--connect" if connect else "--disconnect", addr],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+            except Exception:
+                return False
+            if res.returncode != 0:
+                return False
+            self._mac_audio_cache_at = -60.0
+            if connect:
+                if not target_name:
+                    target_name = next((k for k, v in getattr(self, "_mac_bt_addresses", {}).items() if v.lower() == addr.lower()), "")
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    outs, _ = self._macos_devices(force=True)
+                    matched = next(
+                        (d for d in outs if d.is_connected and d.is_bluetooth and (not target_name or d.name.lower() == target_name.lower())),
+                        None,
+                    )
+                    if matched is not None:
+                        if shutil.which("SwitchAudioSource"):
+                            self.set_default_endpoint(matched.id)
+                        return True
+                    time.sleep(0.4)
+            return True
         if sys.platform != "win32":
             return False
         try:

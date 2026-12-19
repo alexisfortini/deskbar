@@ -309,8 +309,8 @@ def apply_tabular_figures(widget) -> None:
 def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = False) -> str:
     t = tokens(dark, accent, high_contrast=high_contrast)
     if sys.platform == "darwin":
-        body_font = "'-apple-system', 'SF Pro Text', 'Helvetica Neue'"
-        display_font = "'-apple-system', 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue'"
+        body_font = "'.AppleSystemUIFont', 'Helvetica Neue'"
+        display_font = "'.AppleSystemUIFont', 'Helvetica Neue'"
     else:
         body_font = "'Segoe UI Variable Text', 'Segoe UI'"
         display_font = "'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI'"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from deskbar import audio_bt, display_power, network, performance, startup, system_cleaner, theme, wallpaper
+from deskbar import audio_bt, display_power, macos_hotkey, network, performance, startup, system_cleaner, theme, wallpaper
 
 ROOT = Path(__file__).resolve().parent.parent / "artifacts" / "test-tmp"
 ROOT.mkdir(parents=True, exist_ok=True)
@@ -95,9 +96,10 @@ class MacOSAudioTests(unittest.TestCase):
 
 class MacOSDisplayTests(unittest.TestCase):
     def test_macos_caffeine_sleep_and_dark_mode(self):
-        with patch.object(sys, "platform", "darwin"):
+        with patch.object(sys, "platform", "darwin"), patch("deskbar.display_power.threading.Thread"):
             mgr = display_power.DisplayPowerManager()
-            self.assertEqual(mgr.list_monitors(), [])
+            with patch.object(mgr, "_probe_macos_monitors", return_value=[]):
+                self.assertEqual(mgr.list_monitors(), [])
             fake_proc = Mock()
             fake_proc.poll.return_value = None
             with patch("deskbar.display_power.subprocess.Popen", return_value=fake_proc) as mock_popen:
@@ -157,18 +159,35 @@ class MacOSWallpaperStartupTests(unittest.TestCase):
         ):
             self.assertEqual(wallpaper.WallpaperManager().get_current_wallpaper(), "/tmp/bg.png")
 
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("deskbar.wallpaper.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "missing value\n", "")),
+        ):
+            self.assertEqual(wallpaper.WallpaperManager().get_current_wallpaper(), "")
+
     def test_startup_macos_launch_agent_lifecycle(self):
         with (
             tempfile.TemporaryDirectory(dir=ROOT) as tmp,
             patch.object(sys, "platform", "darwin"),
             patch("deskbar.startup._macos_launch_agent_path", return_value=Path(tmp) / "com.deskbar.app.plist"),
         ):
+            plist_path = Path(tmp) / "com.deskbar.app.plist"
+            real_py = Path(tmp) / "real-python"
+            real_py.write_text("", encoding="utf-8")
+            venv_bin = Path(tmp) / ".venv" / "bin"
+            venv_bin.mkdir(parents=True)
+            venv_py = venv_bin / "python"
+            venv_py.symlink_to(real_py)
             mgr = startup.StartupManager()
             self.assertFalse(mgr.is_startup_enabled())
             self.assertFalse(mgr.is_boot_light_enabled())
             self.assertFalse(mgr.set_boot_light_enabled(True))
-            self.assertTrue(mgr.set_startup_enabled(True))
+            with patch.object(sys, "executable", str(venv_py)):
+                self.assertTrue(mgr.set_startup_enabled(True))
             self.assertTrue(mgr.is_startup_enabled())
+            with plist_path.open("rb") as fh:
+                payload = plistlib.load(fh)
+            self.assertEqual(payload["ProgramArguments"][0], str(venv_bin.resolve() / "python"))
             self.assertTrue(mgr.set_startup_enabled(False))
             self.assertFalse(mgr.is_startup_enabled())
 
@@ -192,6 +211,31 @@ class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
         ):
             self.assertEqual(performance._read_cpu_name(), "Apple M3 Max")
 
+    def test_macos_apfs_data_volume_and_memory_used(self):
+        mon = performance.PerformanceMonitor()
+        fake_parts = [SimpleNamespace(mountpoint="/", opts="rw")]
+        usage_calls: list[str] = []
+
+        def fake_usage(path: str):
+            usage_calls.append(path)
+            return SimpleNamespace(used=279 * 1024**3, total=460 * 1024**3, free=157 * 1024**3, percent=65.0)
+
+        fake_vm = SimpleNamespace(total=16 * 1024**3, available=4 * 1024**3, used=7 * 1024**3, percent=75.0)
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("deskbar.performance.os.path.exists", return_value=True),
+            patch("deskbar.performance.psutil.disk_partitions", return_value=fake_parts),
+            patch("deskbar.performance.psutil.disk_usage", side_effect=fake_usage),
+            patch("deskbar.performance.psutil.virtual_memory", return_value=fake_vm),
+            patch.object(mon, "_read_cloud_apps", return_value=[]),
+        ):
+            drives = mon._read_drives()
+            snap = mon.snapshot(include_sync=False, include_gpu=False)
+        self.assertEqual(usage_calls[0], "/System/Volumes/Data")
+        self.assertEqual(drives[0].mountpoint, "/")
+        self.assertAlmostEqual(drives[0].used_gb, 279.0)
+        self.assertAlmostEqual(snap.memory_used_gb, 12.0)
+
     def test_parse_macos_hardware_ports(self):
         raw = (
             "Hardware Port: Wi-Fi\n"
@@ -200,16 +244,144 @@ class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
             "Hardware Port: USB 10/100/1000 LAN\n"
             "Device: en5\n"
             "Ethernet Address: 11:22:33:44:55:66\n"
+            "Hardware Port: Thunderbolt 1\n"
+            "Device: en1\n"
+            "Ethernet Address: 22:33:44:55:66:77\n"
         )
         stats = {
             "en0": SimpleNamespace(isup=True, speed=866),
-            "en5": SimpleNamespace(isup=False, speed=0),
+            "en5": SimpleNamespace(isup=True, speed=0),
+            "en1": SimpleNamespace(isup=True, speed=0),
         }
         adapters, services = network.parse_macos_hardware_ports(raw, "en0", stats)
-        self.assertEqual(len(adapters), 2)
+        self.assertEqual(len(adapters), 3)
         self.assertEqual((adapters[0].name, adapters[0].kind, adapters[0].connected, adapters[0].default_route), ("en0", "Wi-Fi", True, True))
-        self.assertEqual((adapters[1].name, adapters[1].kind, adapters[1].connected, adapters[1].default_route), ("en5", "Ethernet", False, False))
-        self.assertEqual(services, {1: "Wi-Fi", 2: "USB 10/100/1000 LAN"})
+        self.assertEqual(services[1], "Wi-Fi")
+
+        order_raw = (
+            "(1) USB LAN\n"
+            "(Hardware Port: USB 10/100/1000 LAN, Device: en5)\n\n"
+            "(*) Disabled LAN\n"
+            "(Hardware Port: Disabled LAN, Device: en9)\n\n"
+            "(2) Wi-Fi\n"
+            "(Hardware Port: Wi-Fi, Device: en0)\n"
+        )
+        order, dev_to_service = network._parse_macos_service_order(order_raw)
+        self.assertEqual(order, ["USB LAN", "Wi-Fi"])
+        self.assertEqual(dev_to_service, {"en5": "USB LAN", "en0": "Wi-Fi"})
+
+        if_raw = (
+            "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+            "\tstatus: active\n"
+            "en5: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+            "\tstatus: inactive\n"
+        )
+        active = network._parse_macos_ifconfig_active(if_raw)
+        self.assertEqual(active, {"en0"})
+
+        filtered, filtered_services = network.parse_macos_hardware_ports(
+            raw, "en0", stats, active_devs=active, dev_to_service=dev_to_service
+        )
+        self.assertEqual([(a.name, a.kind, a.connected, a.default_route) for a in filtered], [
+            ("en0", "Wi-Fi", True, True),
+            ("en5", "Ethernet", False, False),
+        ])
+        self.assertEqual(filtered_services, {1: "Wi-Fi", 2: "USB LAN"})
+
+    def test_macos_gpu_ioreg_parser(self):
+        raw = (
+            '"model" = "Apple M1 Pro"\n'
+            '"PerformanceStatistics" = {"In use system memory"=370262016,'
+            '"Alloc system memory"=4243636224,"Device Utilization %"=24,'
+            '"Renderer Utilization %"=22}\n'
+        )
+        gpu = performance.parse_macos_gpu_ioreg(raw, 16 * 1024**3)
+        self.assertIsNotNone(gpu)
+        self.assertEqual(gpu.name, "Apple M1 Pro")
+        self.assertEqual(gpu.utilization_pct, 24)
+        self.assertAlmostEqual(gpu.vram_used_gb, 370262016 / (1024.0**3), places=3)
+        self.assertAlmostEqual(gpu.vram_total_gb, 16.0, places=3)
+        self.assertIsNone(gpu.temp_c)
+
+    def test_macos_hidpi_scale_options_and_m1ddc_dispatch(self):
+        modes = [
+            (2056, 1329, 4112, 2658, 120.0, 0x3),
+            (1728, 1117, 3456, 2234, 120.0, 0x2000007),
+            (1728, 1080, 3456, 2160, 120.0, 0x3),  # wrong aspect ratio (16:10 vs notched)
+            (1496, 967, 2992, 1934, 120.0, 0x3),
+            (1312, 848, 2624, 1696, 120.0, 0x3),
+            (1168, 755, 2336, 1510, 120.0, 0x3),
+        ]
+        cur_pct, rec_pct, supported, spec_map = display_power.build_macos_scale_options(modes, modes[1], modes[1])
+        self.assertEqual(cur_pct, 200)
+        self.assertEqual(rec_pct, 200)
+        self.assertEqual(supported, (170, 200, 230, 265, 295))
+        self.assertEqual(spec_map[200][:2], (1728, 1117))
+        with patch.object(sys, "platform", "darwin"):
+            mgr = display_power.DisplayPowerManager()
+            mgr._monitors = [
+                display_power.MonitorInfo("macos-cg:2", "Dell", 50, "m1ddc", 2, brightness_supported=True)
+            ]
+            mgr._macos_m1ddc_map = {2: 1}
+            with patch("deskbar.display_power._macos_m1ddc_set_luminance", return_value=True) as mock_set:
+                self.assertTrue(mgr.set_monitor_brightness("macos-cg:2", 75))
+                mock_set.assert_called_once_with(1, 75)
+                self.assertEqual(mgr.get_brightness(), 75)
+
+    def test_macos_bluetooth_audio_parser_and_blueutil_toggle(self):
+        raw_bt = json.dumps(
+            {
+                "SPBluetoothDataType": [
+                    {
+                        "device_connected": [
+                            {"Bose QC45": {"device_address": "11:22:33:44:55:66", "device_minorType": "Headphones"}}
+                        ],
+                        "device_not_connected": [
+                            {"AirPods Pro": {"device_address": "40:ED:CF:D4:62:D7", "device_minorType": "Headphones"}},
+                            {"Magic Keyboard": {"device_address": "64:0B:D7:0F:5C:80", "device_minorType": "Keyboard"}},
+                            {"iPhone": {"device_address": "44:63:B6:4B:5A:23"}},
+                        ],
+                    }
+                ]
+            }
+        )
+        bt_items = audio_bt.parse_macos_bluetooth_audio(raw_bt)
+        self.assertEqual(
+            bt_items,
+            [
+                ("Bose QC45", "11:22:33:44:55:66", True),
+                ("AirPods Pro", "40:ED:CF:D4:62:D7", False),
+            ],
+        )
+        with patch.object(sys, "platform", "darwin"):
+            mgr = audio_bt.AudioBluetoothManager()
+            connected_out = [
+                audio_bt.AudioDeviceItem("mac-out:AirPods Pro", "AirPods Pro", "AirPods Pro", True, False, True, "bluetooth")
+            ]
+            with (
+                patch("deskbar.audio_bt.shutil.which", side_effect=lambda name: f"/opt/homebrew/bin/{name}"),
+                patch("deskbar.audio_bt.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")) as mock_run,
+                patch.object(mgr, "_macos_devices", return_value=(connected_out, [])),
+                patch.object(mgr, "set_default_endpoint", return_value=True) as mock_route,
+            ):
+                self.assertTrue(mgr.toggle_bluetooth_device("mac-bt:40:ED:CF:D4:62:D7", True))
+                self.assertEqual(mock_run.call_args.args[0], ["blueutil", "--connect", "40:ED:CF:D4:62:D7"])
+                mock_route.assert_called_once_with("mac-out:AirPods Pro")
+
+    def test_macos_hotkey_parser_and_template_tray_icon(self):
+        self.assertEqual(macos_hotkey.parse_macos_hotkey("Ctrl+Shift+Space"), (0x1200, 0x31))
+        self.assertEqual(macos_hotkey.parse_macos_hotkey("Cmd+Option+K"), (0x0900, 0x28))
+        self.assertIsNone(macos_hotkey.parse_macos_hotkey("Space"))
+        self.assertIsNone(macos_hotkey.parse_macos_hotkey("Ctrl+UnknownKey"))
+
+        from PySide6.QtWidgets import QApplication
+        from deskbar.ui import create_tray_icon
+
+        _ = QApplication.instance() or QApplication([])
+        with patch.object(sys, "platform", "darwin"):
+            icon = create_tray_icon(awake=True, template=True)
+            self.assertFalse(icon.isNull())
+            self.assertTrue(icon.isMask())
 
     def test_cleaner_non_windows_fast_path(self):
         with patch.object(sys, "platform", "darwin"):
@@ -225,7 +397,7 @@ class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
     def test_theme_macos_font_and_dark_mode(self):
         with patch.object(sys, "platform", "darwin"):
             css = theme.stylesheet(dark=True)
-            self.assertIn("SF Pro Text", css)
+            self.assertIn(".AppleSystemUIFont", css)
             with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "Dark\n", "")):
                 self.assertTrue(theme.is_windows_dark())
             with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "")):

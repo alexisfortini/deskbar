@@ -1,11 +1,13 @@
 """Native window frame contracts use fake DLLs; no desktop window is touched."""
 import os
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
 from deskbar import backdrop
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows DWM backdrop tests")
 class BackdropTests(unittest.TestCase):
     def setUp(self):
         self.user = Mock()

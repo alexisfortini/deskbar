@@ -45,6 +45,7 @@ class StartupTests(unittest.TestCase):
             self.assertIn(str(Path(frozen_exe).resolve()), ps_script)
             self.assertIn("-Argument '--boot-light'", ps_script)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows Run registry startup")
     def test_startup_manager_sets_and_removes_run_value(self):
         store: dict[str, str] = {}
         key_ctx = MagicMock()
@@ -81,6 +82,7 @@ class StartupTests(unittest.TestCase):
             store["Deskbar"] = '"C:\\Python\\pythonw.exe" -B -m deskbar --startup'
             self.assertTrue(mgr.is_startup_enabled())
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows scheduled task registry ACL")
     def test_is_boot_light_enabled_handles_system_acl_permission_error(self):
         mgr = StartupManager()
         ctx = MagicMock()
@@ -92,6 +94,7 @@ class StartupTests(unittest.TestCase):
         with patch("deskbar.startup.winreg.OpenKey", side_effect=FileNotFoundError("Not found")):
             self.assertFalse(mgr.is_boot_light_enabled())
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell scheduled task script")
     def test_boot_task_powershell_script_contains_system_startup_and_escapes_quotes(self):
         mgr = StartupManager()
         with tempfile.TemporaryDirectory(dir=TEST_TEMP) as tmp:

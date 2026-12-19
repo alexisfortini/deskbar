@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -679,6 +681,334 @@ def _native_dxva2_set(value: int, target_index: Optional[int] = None) -> bool:
     return applied[0]
 
 
+_MAC_CG = None
+_MAC_CF = None
+_MAC_DS = None
+_MAC_DS_TRIED = False
+_MAC_DISPLAY_NAMES_CACHE: dict[int, str] = {}
+_MAC_DISPLAY_NAMES_AT: float = -60.0
+_K_DISPLAY_MODE_DEFAULT_FLAG = 0x02000000
+
+
+def _mac_cg():
+    global _MAC_CG
+    if _MAC_CG is not None:
+        return _MAC_CG
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cg.CGMainDisplayID.restype = ctypes.c_uint32
+    cg.CGGetActiveDisplayList.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
+    cg.CGGetActiveDisplayList.restype = ctypes.c_int32
+    cg.CGDisplayIsBuiltin.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayIsBuiltin.restype = ctypes.c_bool
+    cg.CGDisplayCopyDisplayMode.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayCopyDisplayMode.restype = ctypes.c_void_p
+    cg.CGDisplayCopyAllDisplayModes.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    cg.CGDisplayCopyAllDisplayModes.restype = ctypes.c_void_p
+    cg.CGDisplaySetDisplayMode.argtypes = [ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p]
+    cg.CGDisplaySetDisplayMode.restype = ctypes.c_int32
+    cg.CGDisplayModeGetWidth.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetWidth.restype = ctypes.c_size_t
+    cg.CGDisplayModeGetHeight.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetHeight.restype = ctypes.c_size_t
+    cg.CGDisplayModeGetPixelWidth.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetPixelWidth.restype = ctypes.c_size_t
+    cg.CGDisplayModeGetPixelHeight.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetPixelHeight.restype = ctypes.c_size_t
+    cg.CGDisplayModeGetRefreshRate.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetRefreshRate.restype = ctypes.c_double
+    cg.CGDisplayModeGetIOFlags.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeGetIOFlags.restype = ctypes.c_uint32
+    cg.CGDisplayModeIsUsableForDesktopGUI.argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeIsUsableForDesktopGUI.restype = ctypes.c_bool
+    _MAC_CG = cg
+    return cg
+
+
+def _mac_cf():
+    global _MAC_CF
+    if _MAC_CF is not None:
+        return _MAC_CF
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    cf.CFDictionaryCreate.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_long,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    cf.CFDictionaryCreate.restype = ctypes.c_void_p
+    cf.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+    cf.CFArrayGetCount.restype = ctypes.c_long
+    cf.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+    cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+    _MAC_CF = cf
+    return cf
+
+
+def _mac_ds():
+    global _MAC_DS, _MAC_DS_TRIED
+    if _MAC_DS_TRIED:
+        return _MAC_DS
+    _MAC_DS_TRIED = True
+    try:
+        ds = ctypes.CDLL("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices")
+        ds.DisplayServicesCanChangeBrightness.argtypes = [ctypes.c_uint32]
+        ds.DisplayServicesCanChangeBrightness.restype = ctypes.c_bool
+        ds.DisplayServicesGetBrightness.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_float)]
+        ds.DisplayServicesGetBrightness.restype = ctypes.c_int32
+        ds.DisplayServicesSetBrightness.argtypes = [ctypes.c_uint32, ctypes.c_float]
+        ds.DisplayServicesSetBrightness.restype = ctypes.c_int32
+        _MAC_DS = ds
+    except Exception:
+        _MAC_DS = None
+    return _MAC_DS
+
+
+def _macos_display_names() -> dict[int, str]:
+    global _MAC_DISPLAY_NAMES_CACHE, _MAC_DISPLAY_NAMES_AT
+    now = time.monotonic()
+    if _MAC_DISPLAY_NAMES_CACHE and (now - _MAC_DISPLAY_NAMES_AT) < 30.0:
+        return dict(_MAC_DISPLAY_NAMES_CACHE)
+    names: dict[int, str] = {}
+    try:
+        res = subprocess.run(
+            ["system_profiler", "SPDisplaysDataType", "-json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0:
+            payload = json.loads(res.stdout or "{}")
+            for gpu in payload.get("SPDisplaysDataType") or []:
+                for drv in gpu.get("spdisplays_ndrvs") or []:
+                    raw_id = drv.get("_spdisplays_displayID")
+                    raw_name = str(drv.get("_name") or "").strip()
+                    if raw_id is None:
+                        continue
+                    try:
+                        cg_id = int(str(raw_id), 0)
+                    except ValueError:
+                        continue
+                    if raw_name.lower() == "color lcd":
+                        raw_name = "Built-in Display"
+                    names[cg_id] = raw_name or f"Display {cg_id}"
+    except Exception:
+        pass
+    if names:
+        _MAC_DISPLAY_NAMES_CACHE = names
+        _MAC_DISPLAY_NAMES_AT = now
+    return dict(names)
+
+
+def build_macos_scale_options(
+    modes: list[tuple[int, int, int, int, float, int]],
+    cur_mode: tuple[int, int, int, int, float, int],
+    default_mode: Optional[tuple[int, int, int, int, float, int]] = None,
+) -> tuple[Optional[int], Optional[int], tuple[int, ...], dict[int, tuple[int, int, int, int, float]]]:
+    """Translate CoreGraphics display modes `(w, h, pw, ph, hz, flags)` into Deskbar scale choices."""
+    if not modes or cur_mode[0] <= 0 or cur_mode[1] <= 0:
+        return None, None, (), {}
+    ref = default_mode if (default_mode and default_mode[0] > 0 and default_mode[1] > 0) else cur_mode
+    ref_aspect = ref[0] / float(ref[1])
+    native_pw = int(ref[2]) if ref[2] > 0 else max((m[2] for m in modes if m[2] > 0), default=cur_mode[2])
+    if native_pw <= 0:
+        return None, None, (), {}
+
+    matching = [m for m in modes if m[0] > 0 and m[1] > 0 and abs((m[0] / float(m[1])) - ref_aspect) / ref_aspect <= 0.02]
+    if not matching:
+        matching = list(modes)
+    hidpi = [m for m in matching if m[2] > m[0]]
+    pool = hidpi if len(hidpi) >= 2 else matching
+    cur_hz = float(cur_mode[4] or 0.0)
+
+    by_logical: dict[tuple[int, int], tuple[int, int, int, int, float, int]] = {}
+    for m in pool:
+        key = (int(m[0]), int(m[1]))
+        prev = by_logical.get(key)
+        if prev is None:
+            by_logical[key] = m
+        else:
+            m_def = bool(m[5] & _K_DISPLAY_MODE_DEFAULT_FLAG)
+            p_def = bool(prev[5] & _K_DISPLAY_MODE_DEFAULT_FLAG)
+            if m_def and not p_def:
+                by_logical[key] = m
+            elif m_def == p_def:
+                if cur_hz > 0:
+                    if abs(float(m[4] or 0.0) - cur_hz) < abs(float(prev[4] or 0.0) - cur_hz):
+                        by_logical[key] = m
+                elif float(m[4] or 0.0) > float(prev[4] or 0.0):
+                    by_logical[key] = m
+
+    def _to_pct(width: int) -> int:
+        return max(50, min(500, int(round((native_pw * 100.0 / float(width)) / 5.0) * 5)))
+
+    pct_to_spec: dict[int, tuple[int, int, int, int, float]] = {}
+    pct_is_def: dict[int, bool] = {}
+    for m in by_logical.values():
+        pct = _to_pct(int(m[0]))
+        is_def = bool(m[5] & _K_DISPLAY_MODE_DEFAULT_FLAG)
+        if pct not in pct_to_spec or (is_def and not pct_is_def.get(pct, False)):
+            pct_to_spec[pct] = (int(m[0]), int(m[1]), int(m[2]), int(m[3]), float(m[4] or 0.0))
+            pct_is_def[pct] = is_def
+
+    supported = tuple(sorted(pct_to_spec.keys()))
+    cur_pct = _to_pct(int(cur_mode[0]))
+    if cur_pct not in pct_to_spec and supported:
+        cur_pct = min(supported, key=lambda p: abs(p - cur_pct))
+    rec_pct = next((p for p in supported if pct_is_def.get(p, False)), None)
+    if rec_pct is None and default_mode is not None and default_mode[0] > 0:
+        cand = _to_pct(int(default_mode[0]))
+        if cand in pct_to_spec:
+            rec_pct = cand
+    if rec_pct is None:
+        rec_pct = cur_pct
+    return cur_pct, rec_pct, supported, pct_to_spec
+
+
+def _macos_mode_tuple(cg, mode_ref) -> tuple[int, int, int, int, float, int]:
+    return (
+        int(cg.CGDisplayModeGetWidth(mode_ref)),
+        int(cg.CGDisplayModeGetHeight(mode_ref)),
+        int(cg.CGDisplayModeGetPixelWidth(mode_ref)),
+        int(cg.CGDisplayModeGetPixelHeight(mode_ref)),
+        float(cg.CGDisplayModeGetRefreshRate(mode_ref)),
+        int(cg.CGDisplayModeGetIOFlags(mode_ref)),
+    )
+
+
+def _macos_mode_opts(cg, cf):
+    k_bool_true = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue")
+    k_dup = ctypes.c_void_p.in_dll(cg, "kCGDisplayShowDuplicateLowResolutionModes")
+    k_key_cb = ctypes.addressof(ctypes.c_char.in_dll(cf, "kCFTypeDictionaryKeyCallBacks"))
+    k_val_cb = ctypes.addressof(ctypes.c_char.in_dll(cf, "kCFTypeDictionaryValueCallBacks"))
+    return cf.CFDictionaryCreate(None, (ctypes.c_void_p * 1)(k_dup), (ctypes.c_void_p * 1)(k_bool_true), 1, k_key_cb, k_val_cb)
+
+
+def _macos_query_scales(
+    cg_id: int,
+) -> tuple[Optional[int], Optional[int], tuple[int, ...], dict[int, tuple[int, int, int, int, float]]]:
+    cg = _mac_cg()
+    cf = _mac_cf()
+    cur_ref = cg.CGDisplayCopyDisplayMode(ctypes.c_uint32(cg_id))
+    if not cur_ref:
+        return None, None, (), {}
+    opts = None
+    modes_ref = None
+    try:
+        cur_tuple = _macos_mode_tuple(cg, cur_ref)
+        opts = _macos_mode_opts(cg, cf)
+        modes_ref = cg.CGDisplayCopyAllDisplayModes(ctypes.c_uint32(cg_id), opts)
+        if not modes_ref:
+            return None, None, (), {}
+        count = int(cf.CFArrayGetCount(modes_ref))
+        usable_modes: list[tuple[int, int, int, int, float, int]] = []
+        default_tuple: Optional[tuple[int, int, int, int, float, int]] = None
+        for i in range(count):
+            m = cf.CFArrayGetValueAtIndex(modes_ref, i)
+            if not m or not cg.CGDisplayModeIsUsableForDesktopGUI(m):
+                continue
+            tup = _macos_mode_tuple(cg, m)
+            usable_modes.append(tup)
+            if (tup[5] & _K_DISPLAY_MODE_DEFAULT_FLAG) and default_tuple is None:
+                default_tuple = tup
+        return build_macos_scale_options(usable_modes, cur_tuple, default_tuple)
+    finally:
+        if modes_ref:
+            cf.CFRelease(modes_ref)
+        if opts:
+            cf.CFRelease(opts)
+        cf.CFRelease(cur_ref)
+
+
+def _macos_set_display_scale(cg_id: int, spec: tuple[int, int, int, int, float]) -> bool:
+    cg = _mac_cg()
+    cf = _mac_cf()
+    opts = None
+    modes_ref = None
+    try:
+        opts = _macos_mode_opts(cg, cf)
+        modes_ref = cg.CGDisplayCopyAllDisplayModes(ctypes.c_uint32(cg_id), opts)
+        if not modes_ref:
+            return False
+        tw, th, tpw, tph, thz = spec
+        best_ref = None
+        best_diff = float("inf")
+        count = int(cf.CFArrayGetCount(modes_ref))
+        for i in range(count):
+            m = cf.CFArrayGetValueAtIndex(modes_ref, i)
+            if not m or not cg.CGDisplayModeIsUsableForDesktopGUI(m):
+                continue
+            w, h, pw, ph, hz, _ = _macos_mode_tuple(cg, m)
+            if (w, h, pw, ph) == (tw, th, tpw, tph):
+                diff = abs(hz - thz)
+                if diff < best_diff:
+                    best_diff = diff
+                    best_ref = m
+        if not best_ref:
+            return False
+        rc = cg.CGDisplaySetDisplayMode(ctypes.c_uint32(cg_id), best_ref, None)
+        return rc == 0
+    finally:
+        if modes_ref:
+            cf.CFRelease(modes_ref)
+        if opts:
+            cf.CFRelease(opts)
+
+
+def _macos_m1ddc_list() -> list[tuple[int, str]]:
+    if not shutil.which("m1ddc"):
+        return []
+    try:
+        res = subprocess.run(["m1ddc", "display", "list"], capture_output=True, text=True, timeout=4)
+        if res.returncode != 0:
+            return []
+        found: list[tuple[int, str]] = []
+        for line in res.stdout.splitlines():
+            m = re.match(r"^\s*\[(\d+)\]\s+(.+?)\s*$", line)
+            if m:
+                found.append((int(m.group(1)), m.group(2).strip()))
+        return found
+    except Exception:
+        return []
+
+
+def _macos_m1ddc_get_luminance(m1_idx: int) -> Optional[int]:
+    if not shutil.which("m1ddc"):
+        return None
+    try:
+        res = subprocess.run(["m1ddc", "display", str(m1_idx), "get", "luminance"], capture_output=True, text=True, timeout=4)
+        if res.returncode != 0:
+            return None
+        val = res.stdout.strip()
+        return max(0, min(100, int(val))) if val.isdigit() else None
+    except Exception:
+        return None
+
+
+def _macos_m1ddc_set_luminance(m1_idx: int, value: int) -> bool:
+    if not shutil.which("m1ddc"):
+        return False
+    val = max(0, min(100, int(value)))
+    try:
+        res = subprocess.run(["m1ddc", "display", str(m1_idx), "set", "luminance", str(val)], capture_output=True, timeout=4)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _macos_m1ddc_set_input(m1_idx: int, input_code: int) -> bool:
+    if not shutil.which("m1ddc"):
+        return False
+    code = int(input_code) & 0xFF
+    try:
+        res = subprocess.run(["m1ddc", "display", str(m1_idx), "set", "input", str(code)], capture_output=True, timeout=4)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 class DisplayPowerManager:
     """Controls Display On/Off, DDC/CI Brightness, Sleep Timers, Caffeine Mode, and Windows Dark Mode."""
 
@@ -690,15 +1020,110 @@ class DisplayPowerManager:
         self._methods: list[str] = []
         self._monitors: list[MonitorInfo] = []
         self._display_scales: list[DisplayScaleInfo] = []
+        self._macos_scale_specs: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
+        self._macos_m1ddc_map: dict[int, int] = {}
         self._monitor_count: int = 0
         self._caffeinate_proc: Optional[subprocess.Popen] = None
         self.caffeine_active = False
         self.brightness_available = False
         self.last_error = ""
 
-        # Probe initial brightness in background on Windows
+        # Probe initial brightness in background
         if sys.platform == "win32":
             threading.Thread(target=self._init_brightness, daemon=True).start()
+        elif sys.platform == "darwin":
+            threading.Thread(target=self._init_macos_displays, daemon=True).start()
+
+    def _init_macos_displays(self) -> None:
+        try:
+            self._probe_macos_monitors()
+        except Exception as exc:
+            self.last_error = f"Monitor brightness is unavailable: {exc}"
+
+    def _probe_macos_monitors(self) -> list[MonitorInfo]:
+        cg = _mac_cg()
+        ds = _mac_ds()
+        main_id = int(cg.CGMainDisplayID())
+        ids = (ctypes.c_uint32 * 16)()
+        cnt = ctypes.c_uint32(0)
+        rc = cg.CGGetActiveDisplayList(16, ids, ctypes.byref(cnt))
+        if rc != 0 or cnt.value == 0:
+            return []
+        names = _macos_display_names()
+        m1_displays = _macos_m1ddc_list()
+        m1_by_name = {n.lower(): idx for idx, n in m1_displays}
+        monitors_out: list[MonitorInfo] = []
+        scale_specs: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
+        m1_map: dict[int, int] = {}
+        readings: list[int] = []
+        ext_cursor = 0
+        for i in range(cnt.value):
+            cg_id = int(ids[i])
+            is_builtin = bool(cg.CGDisplayIsBuiltin(ctypes.c_uint32(cg_id)))
+            is_primary = cg_id == main_id
+            raw_name = names.get(cg_id) or ("Built-in Display" if is_builtin else f"Display {i + 1}")
+            brightness_pct = 0
+            brightness_ok = False
+            method = "macos-cg"
+            if ds is not None:
+                try:
+                    if ds.DisplayServicesCanChangeBrightness(ctypes.c_uint32(cg_id)):
+                        lvl = ctypes.c_float(0.0)
+                        if ds.DisplayServicesGetBrightness(ctypes.c_uint32(cg_id), ctypes.byref(lvl)) == 0:
+                            brightness_pct = max(0, min(100, int(round(float(lvl.value) * 100.0))))
+                            brightness_ok = True
+                            method = "macos-ds"
+                except Exception:
+                    pass
+            if not brightness_ok and not is_builtin and m1_displays:
+                m1_idx = m1_by_name.get(raw_name.lower())
+                if m1_idx is None and ext_cursor < len(m1_displays):
+                    m1_idx = m1_displays[ext_cursor][0]
+                ext_cursor += 1
+                if m1_idx is not None:
+                    val = _macos_m1ddc_get_luminance(m1_idx)
+                    if val is not None:
+                        brightness_pct = val
+                        brightness_ok = True
+                        method = "m1ddc"
+                        m1_map[cg_id] = m1_idx
+            try:
+                cur_pct, rec_pct, supported, spec_map = _macos_query_scales(cg_id)
+            except Exception:
+                cur_pct, rec_pct, supported, spec_map = None, None, (), {}
+            for pct, spec in spec_map.items():
+                scale_specs[(cg_id, pct)] = spec
+            if brightness_ok:
+                readings.append(brightness_pct)
+            monitors_out.append(
+                MonitorInfo(
+                    id=f"macos-cg:{cg_id}",
+                    name=raw_name,
+                    brightness=brightness_pct,
+                    method=method,
+                    display_index=cg_id,
+                    scale_percent=cur_pct,
+                    supported_scales=supported,
+                    recommended_scale=rec_pct,
+                    scale_id=f"macos-cg:{cg_id}",
+                    is_primary=is_primary,
+                    brightness_supported=brightness_ok,
+                )
+            )
+        monitors_out.sort(key=lambda m: (0 if m.is_primary else 1, m.name.lower()))
+        with self._brightness_lock:
+            self._monitors = monitors_out
+            self._macos_scale_specs = scale_specs
+            self._macos_m1ddc_map = m1_map
+            self._monitor_count = len(monitors_out)
+            if readings:
+                self._brightness_cached = max(0, min(100, int(round(sum(readings) / len(readings)))))
+                self.brightness_available = True
+                self._methods = sorted({m.method for m in monitors_out if m.brightness_supported})
+            else:
+                self.brightness_available = False
+                self._methods = []
+        return list(monitors_out)
 
     def _probe_methods(self) -> list[str]:
         if sys.platform == "win32":
@@ -893,6 +1318,11 @@ class DisplayPowerManager:
         return merged
 
     def list_monitors(self) -> list[MonitorInfo]:
+        if sys.platform == "darwin":
+            try:
+                return self._probe_macos_monitors()
+            except Exception:
+                return []
         if sys.platform != "win32":
             return []
         scales = _native_ccd_probe()
@@ -902,6 +1332,41 @@ class DisplayPowerManager:
         return self._merge_monitor_scales(base, scales)
 
     def set_monitor_scale(self, monitor_id: Optional[str], scale_percent: int) -> bool:
+        if sys.platform == "darwin":
+            try:
+                pct = int(scale_percent)
+                with self._brightness_lock:
+                    monitors = list(self._monitors)
+                    specs = dict(self._macos_scale_specs)
+                if not monitors:
+                    monitors = self._probe_macos_monitors()
+                    with self._brightness_lock:
+                        specs = dict(self._macos_scale_specs)
+                if not monitors:
+                    raise OSError("No active macOS displays found for scaling")
+                target = (
+                    next((m for m in monitors if m.is_primary), monitors[0])
+                    if not monitor_id
+                    else next((m for m in monitors if m.id == monitor_id or m.scale_id == monitor_id), None)
+                )
+                if target is None:
+                    raise OSError(f"Display {monitor_id!r} not found")
+                if target.supported_scales and pct not in target.supported_scales:
+                    raise ValueError(f"{target.name} does not support {pct}% scaling")
+                spec = specs.get((target.display_index, pct))
+                if spec is None:
+                    raise OSError(f"Display mode for {pct}% is unavailable")
+                if not _macos_set_display_scale(target.display_index, spec):
+                    raise OSError(f"macOS rejected {pct}% scaling for {target.name}")
+                with self._brightness_lock:
+                    for m in self._monitors:
+                        if m.id == target.id:
+                            m.scale_percent = pct
+                self.last_error = ""
+                return True
+            except Exception as exc:
+                self.last_error = f"Display scaling failed: {exc}"
+                return False
         try:
             pct = int(scale_percent)
             scales = _native_ccd_probe()
@@ -965,6 +1430,43 @@ class DisplayPowerManager:
             return False
 
     def set_monitor_brightness(self, monitor_id: str, value: int) -> bool:
+        if sys.platform == "darwin":
+            try:
+                val = max(0, min(100, int(value)))
+                with self._brightness_lock:
+                    target = next((m for m in self._monitors if m.id == monitor_id), None)
+                    m1_map = dict(self._macos_m1ddc_map)
+                if target is None:
+                    self._probe_macos_monitors()
+                    with self._brightness_lock:
+                        target = next((m for m in self._monitors if m.id == monitor_id), None)
+                        m1_map = dict(self._macos_m1ddc_map)
+                if target is None or not target.brightness_supported:
+                    return False
+                ok = False
+                if target.method == "macos-ds":
+                    ds = _mac_ds()
+                    if ds is not None:
+                        ok = ds.DisplayServicesSetBrightness(ctypes.c_uint32(target.display_index), ctypes.c_float(val / 100.0)) == 0
+                elif target.method == "m1ddc":
+                    m1_idx = m1_map.get(target.display_index)
+                    if m1_idx is not None:
+                        ok = _macos_m1ddc_set_luminance(m1_idx, val)
+                if not ok:
+                    raise OSError("Monitor did not accept brightness")
+                with self._brightness_lock:
+                    for m in self._monitors:
+                        if m.id == target.id:
+                            m.brightness = val
+                    supported = [m.brightness for m in self._monitors if m.brightness_supported]
+                    if supported:
+                        self._brightness_cached = max(0, min(100, int(round(sum(supported) / len(supported)))))
+                self.brightness_available = True
+                self.last_error = ""
+                return True
+            except Exception as exc:
+                self.last_error = f"Monitor did not accept brightness: {exc}"
+                return False
         comtypes.CoInitialize()
         try:
             val = max(0, min(100, int(value)))
@@ -1005,6 +1507,25 @@ class DisplayPowerManager:
             comtypes.CoUninitialize()
 
     def set_monitor_input(self, monitor_id: str, input_code: int) -> bool:
+        if sys.platform == "darwin":
+            try:
+                code = int(input_code) & 0xFF
+                with self._brightness_lock:
+                    target = next((m for m in self._monitors if m.id == monitor_id), None)
+                    m1_idx = self._macos_m1ddc_map.get(target.display_index) if target else None
+                if m1_idx is None:
+                    raise OSError("External DDC/CI display control is unavailable (install m1ddc)")
+                if not _macos_m1ddc_set_input(m1_idx, code):
+                    raise OSError("Monitor did not accept input change")
+                with self._brightness_lock:
+                    for m in self._monitors:
+                        if m.id == monitor_id:
+                            m.current_input = code
+                self.last_error = ""
+                return True
+            except Exception as exc:
+                self.last_error = f"Monitor did not accept input change: {exc}"
+                return False
         comtypes.CoInitialize()
         try:
             code = int(input_code) & 0xFF
@@ -1029,6 +1550,41 @@ class DisplayPowerManager:
             comtypes.CoUninitialize()
 
     def set_brightness(self, value: int) -> bool:
+        if sys.platform == "darwin":
+            try:
+                val = max(0, min(100, int(value)))
+                with self._brightness_lock:
+                    mons = list(self._monitors)
+                    m1_map = dict(self._macos_m1ddc_map)
+                if not mons:
+                    mons = self._probe_macos_monitors()
+                    with self._brightness_lock:
+                        m1_map = dict(self._macos_m1ddc_map)
+                applied = False
+                for m in mons:
+                    if not m.brightness_supported:
+                        continue
+                    if m.method == "macos-ds":
+                        ds = _mac_ds()
+                        if ds is not None and ds.DisplayServicesSetBrightness(ctypes.c_uint32(m.display_index), ctypes.c_float(val / 100.0)) == 0:
+                            applied = True
+                    elif m.method == "m1ddc":
+                        m1_idx = m1_map.get(m.display_index)
+                        if m1_idx is not None and _macos_m1ddc_set_luminance(m1_idx, val):
+                            applied = True
+                if not applied:
+                    raise OSError("Monitor did not accept brightness")
+                self._brightness_cached = val
+                with self._brightness_lock:
+                    for m in self._monitors:
+                        if m.brightness_supported:
+                            m.brightness = val
+                self.brightness_available = True
+                self.last_error = ""
+                return True
+            except Exception as exc:
+                self.last_error = f"Monitor did not accept brightness: {exc}"
+                return False
         comtypes.CoInitialize()
         try:
             value = max(0, min(100, int(value)))
@@ -1193,10 +1749,16 @@ class DisplayPowerManager:
                         f'tell application "System Events" to tell appearance preferences to set dark mode to {val}',
                     ],
                     capture_output=True,
-                    timeout=5,
+                    text=True,
+                    timeout=10,
                 )
-                return res.returncode == 0
-            except Exception:
+                if res.returncode != 0:
+                    self.last_error = (res.stderr or res.stdout or "").strip() or "macOS rejected the appearance change"
+                    return False
+                self.last_error = ""
+                return True
+            except Exception as exc:
+                self.last_error = f"Could not change macOS appearance: {exc}"
                 return False
         try:
             light_val = 0 if dark else 1

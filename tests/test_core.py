@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -757,6 +758,7 @@ class LampTests(unittest.TestCase):
 
 
 class AudioTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows pycaw/COM audio")
     def test_current_pycaw_volume_api_and_balanced_com(self):
         volume=Mock()
         volume.GetMasterVolumeLevelScalar.return_value=.37
@@ -769,6 +771,7 @@ class AudioTests(unittest.TestCase):
             volume.SetMasterVolumeLevelScalar.assert_called_once_with(1.0,None)
             self.assertEqual(init.call_count,uninit.call_count)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows pycaw/COM audio")
     def test_missing_output_is_not_a_fabricated_volume(self):
         with patch('deskbar.audio_bt.AudioUtilities.GetSpeakers',side_effect=OSError()):
             self.assertEqual(AudioBluetoothManager().get_master_volume(),(None,False))
@@ -802,6 +805,7 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(friendly_app_name("spotify.exe"), "Spotify")
         self.assertEqual(friendly_app_name("my_audio_app.exe"), "My Audio App")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows pycaw/COM audio sessions")
     def test_mic_mute_and_app_sessions_handle_missing_devices_and_grouping(self):
         with (
             patch("deskbar.audio_bt.comtypes.CoCreateInstance", side_effect=OSError("no mic")),
@@ -865,6 +869,7 @@ class AudioTests(unittest.TestCase):
             inputs = AudioBluetoothManager().list_input_devices()
         self.assertEqual([(d.name, d.is_default) for d in inputs], [("Yeti Nano", True), ("Microphone (Webcam)", False)])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows DXVA2/CCD brightness")
     def test_per_monitor_brightness_listing_and_updates(self):
         from deskbar.display_power import DisplayPowerManager, MonitorInfo
 
@@ -902,6 +907,7 @@ class AudioTests(unittest.TestCase):
             fake_api.set_brightness.assert_called_once_with(90, display=1, method="vcp")
             self.assertEqual(mgr.get_brightness(), 80)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows DXVA2 VCP input switching")
     def test_vcp_input_parsing_and_set_monitor_input(self):
         from deskbar.display_power import DisplayPowerManager, MonitorInfo, parse_vcp_inputs
 
@@ -952,6 +958,7 @@ class NetworkTests(unittest.TestCase):
     def test_unknown_preference_rejected(self):
         with self.assertRaises(ValueError): NetworkManager().prefer("anything; dangerous")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows native/PowerShell network fallback")
     def test_empty_adapter_list_and_native_fallback(self):
         manager=NetworkManager()
         with patch('deskbar.network._native_list_adapters',return_value=[]), patch('deskbar.network.powershell') as ps:
@@ -979,6 +986,7 @@ class CleanerTests(unittest.TestCase):
             self.assertEqual(SystemCleaner().kill_bloatware(),(0,0.0))
             process.kill.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows Razer/MSI bloatware scanner")
     def test_bloatware_stats_only_queries_memory_for_vendor_processes(self):
         other = Mock(info={'name': 'chrome.exe'})
         razer = Mock(info={'name': 'razer central.exe'})

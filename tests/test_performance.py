@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -36,6 +37,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(format_relative_time(now - timedelta(days=4), now), "4d ago")
         self.assertEqual(format_relative_time(now - timedelta(days=12), now), "Apr 28")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows drive letter filtering")
     def test_drives_filter_cloud_mounts(self):
         mon = PerformanceMonitor()
         fake_parts = [
@@ -55,6 +57,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(drives[0].letter, "C:")
         self.assertEqual(drives[0].label, "Windows")
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows NVML/DXGI/PDH GPU monitoring")
     def test_gpu_prefers_nvml_then_falls_back_to_dxgi_pdh_or_none(self):
         mon = PerformanceMonitor()
         nvml_gpu = GpuStats("Sample GPU", 55, 4.0, 16.0, 61)
@@ -88,16 +91,18 @@ class PerformanceTests(unittest.TestCase):
         with patch("deskbar.performance.psutil.process_iter", return_value=procs):
             self.assertEqual(mon._read_cloud_apps(), ["Google Drive", "OneDrive"])
 
-        with self.assertRaises(ValueError):
-            mon.run_sync_task("UnknownTask")
+        if sys.platform == "win32":
+            with self.assertRaises(ValueError):
+                mon.run_sync_task("UnknownTask")
 
-        mon._sync_tasks = [SimpleNamespace(name="Project_Sync")]
-        with (
-            patch("deskbar.performance.subprocess.run", return_value=Mock(returncode=0)),
-            patch.object(mon, "_read_sync_tasks", return_value=[]),
-        ):
-            self.assertTrue(mon.run_sync_task("Project_Sync"))
+            mon._sync_tasks = [SimpleNamespace(name="Project_Sync")]
+            with (
+                patch("deskbar.performance.subprocess.run", return_value=Mock(returncode=0)),
+                patch.object(mon, "_read_sync_tasks", return_value=[]),
+            ):
+                self.assertTrue(mon.run_sync_task("Project_Sync"))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows COM scheduled task reader")
     def test_com_sync_tasks_ole_dates_and_fallback(self):
         class _Collection:
             def __init__(self, items):
@@ -184,15 +189,16 @@ class PerformanceTests(unittest.TestCase):
             script.write_text("# run freefilesync\nexit 1\n", encoding="utf-8")
             self.assertEqual(_detect_sync_tool(f'powershell.exe -File "{script}"'), "freefilesync")
 
-        mon = PerformanceMonitor()
-        mon._sync_tasks = [SimpleNamespace(is_running=True)]
-        mon._last_sync_scan = 100.0
-        with (
-            patch("deskbar.performance.time.monotonic", return_value=105.0),
-            patch.object(mon, "_read_sync_tasks_com", return_value=[SimpleNamespace(is_running=False)]) as com_mock,
-        ):
-            mon._read_sync_tasks(force=False)
-        com_mock.assert_called_once()
+        if sys.platform == "win32":
+            mon = PerformanceMonitor()
+            mon._sync_tasks = [SimpleNamespace(is_running=True)]
+            mon._last_sync_scan = 100.0
+            with (
+                patch("deskbar.performance.time.monotonic", return_value=105.0),
+                patch.object(mon, "_read_sync_tasks_com", return_value=[SimpleNamespace(is_running=False)]) as com_mock,
+            ):
+                mon._read_sync_tasks(force=False)
+            com_mock.assert_called_once()
 
 
 if __name__ == "__main__":
