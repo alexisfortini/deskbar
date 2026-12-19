@@ -5,7 +5,13 @@ from unittest.mock import Mock, patch
 import subprocess
 
 from PIL import Image
-from deskbar.display_power import DisplayPowerManager
+from deskbar.display_power import (
+    DisplayPowerManager,
+    DisplayScaleInfo,
+    MonitorInfo,
+    compute_dpi_scale_relative,
+    resolve_dpi_scale_range,
+)
 from deskbar.wallpaper import WallpaperManager
 
 ROOT = Path(__file__).resolve().parent.parent / 'artifacts' / 'test-tmp'
@@ -65,6 +71,100 @@ class DisplayTests(unittest.TestCase):
             self.assertTrue(manager.caffeine_active)
             self.assertTrue(manager.set_caffeine(False))
             self.assertFalse(manager.caffeine_active)
+
+    def test_dpi_scale_range_and_relative_offset_translation(self):
+        # Recommended 100%, currently 150%, max 250%
+        cur, rec, supported = resolve_dpi_scale_range(0, 2, 6)
+        self.assertEqual(cur, 150)
+        self.assertEqual(rec, 100)
+        self.assertEqual(supported, (100, 125, 150, 175, 200, 225, 250))
+
+        # Recommended 150% (minRel=-2), currently 150% (curRel=0), max 200% (maxRel=2)
+        cur, rec, supported = resolve_dpi_scale_range(-2, 0, 2)
+        self.assertEqual(cur, 150)
+        self.assertEqual(rec, 150)
+        self.assertEqual(supported, (100, 125, 150, 175, 200))
+
+        # Relative target computation for DisplayConfigSetDeviceInfo
+        self.assertEqual(compute_dpi_scale_relative(100, -2, 2), -2)
+        self.assertEqual(compute_dpi_scale_relative(150, -2, 2), 0)
+        self.assertEqual(compute_dpi_scale_relative(200, -2, 2), 2)
+        with self.assertRaises(ValueError):
+            compute_dpi_scale_relative(250, -2, 2)
+        with self.assertRaises(ValueError):
+            compute_dpi_scale_relative(133, -2, 2)
+
+    def test_display_scale_merge_and_set_monitor_scale_single_and_multi(self):
+        manager = self.manager()
+        scales = [
+            DisplayScaleInfo(
+                id="ccd:10:0:0",
+                gdi_device=r"\\.\DISPLAY1",
+                name="LEN P32p-20",
+                adapter_low=10,
+                adapter_high=0,
+                source_id=0,
+                scale_percent=150,
+                recommended_scale=150,
+                supported_scales=(100, 125, 150, 175, 200),
+                is_primary=True,
+            ),
+            DisplayScaleInfo(
+                id="ccd:10:0:1",
+                gdi_device=r"\\.\DISPLAY2",
+                name="Side Monitor",
+                adapter_low=10,
+                adapter_high=0,
+                source_id=1,
+                scale_percent=100,
+                recommended_scale=100,
+                supported_scales=(100, 125, 150),
+                is_primary=False,
+            ),
+        ]
+
+        # DDC/CI off on all monitors -> synthesizes CCD-only monitors with scaling
+        with patch("deskbar.display_power._native_ccd_probe", return_value=scales):
+            ccd_only = manager.list_monitors()
+        self.assertEqual(len(ccd_only), 2)
+        self.assertFalse(ccd_only[0].brightness_supported)
+        self.assertEqual(ccd_only[0].scale_percent, 150)
+        self.assertEqual(ccd_only[1].scale_percent, 100)
+
+        # Mixed: primary has DXVA2 brightness, secondary has DDC/CI off -> both present
+        manager._monitors = [
+            MonitorInfo("dxva2:0", "Generic PnP Monitor", 70, "dxva2", 0, gdi_device=r"\\.\DISPLAY1"),
+        ]
+        with patch("deskbar.display_power._native_ccd_probe", return_value=scales):
+            merged = manager.list_monitors()
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0].id, "dxva2:0")
+        self.assertEqual(merged[0].name, "LEN P32p-20")
+        self.assertTrue(merged[0].brightness_supported)
+        self.assertEqual(merged[0].scale_percent, 150)
+        self.assertEqual(merged[1].id, "ccd:10:0:1")
+        self.assertFalse(merged[1].brightness_supported)
+
+        # Applying scale by MonitorInfo.id, CCD id, primary fallback, and rejecting unsupported/failed
+        with (
+            patch("deskbar.display_power._native_ccd_probe", return_value=scales),
+            patch("deskbar.display_power._native_ccd_set_scale", return_value=True) as mock_set,
+        ):
+            self.assertTrue(manager.set_monitor_scale("dxva2:0", 125))
+            mock_set.assert_called_with(10, 0, 0, 125)
+            self.assertTrue(manager.set_monitor_scale("ccd:10:0:1", 150))
+            mock_set.assert_called_with(10, 0, 1, 150)
+            self.assertTrue(manager.set_monitor_scale(None, 200))
+            mock_set.assert_called_with(10, 0, 0, 200)
+            self.assertFalse(manager.set_monitor_scale("ccd:10:0:1", 200))
+            self.assertIn("does not support 200%", manager.last_error)
+
+        with (
+            patch("deskbar.display_power._native_ccd_probe", return_value=scales),
+            patch("deskbar.display_power._native_ccd_set_scale", return_value=False),
+        ):
+            self.assertFalse(manager.set_monitor_scale("dxva2:0", 125))
+            self.assertIn("rejected 125%", manager.last_error)
 
 
 class WallpaperTests(unittest.TestCase):

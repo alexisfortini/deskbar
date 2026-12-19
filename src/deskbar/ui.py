@@ -676,12 +676,30 @@ class DeskbarWindow(QMainWindow):
         disp_head.addWidget(self.btn_sleep_screens)
         disp_lay.addLayout(disp_head)
 
+        disp_slider_row = QHBoxLayout()
+        disp_slider_row.setContentsMargins(0, 0, 0, 0)
+        disp_slider_row.setSpacing(6)
         self.slider_brightness = ClickSlider(Qt.Orientation.Horizontal, icon_name="brightness", dark=True, accent=self._accent)
         self.slider_brightness.setRange(0, 100)
         self.slider_brightness.setValue(self.display_mgr.get_brightness())
         self.slider_brightness.setAccessibleName("Brightness")
         self.slider_brightness.valueChanged.connect(self._on_brightness_slider)
-        disp_lay.addWidget(self.slider_brightness)
+        disp_slider_row.addWidget(self.slider_brightness, 1)
+
+        self.btn_display_scale = self._button(
+            "100%",
+            self._open_display_scale_menu,
+            role="pillSegment",
+            tip="Change Windows display scaling",
+        )
+        apply_tabular_figures(self.btn_display_scale)
+        self.btn_display_scale.setFixedHeight(22)
+        self.btn_display_scale.setIconSize(QSize(10, 10))
+        self.btn_display_scale.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.btn_display_scale.setAccessibleName("Display scaling")
+        self.btn_display_scale.hide()
+        disp_slider_row.addWidget(self.btn_display_scale)
+        disp_lay.addLayout(disp_slider_row)
 
         self.brightness_hint = label("Monitor brightness unavailable (DDC/CI off).", "muted", True)
         self.brightness_hint.hide()
@@ -1487,6 +1505,17 @@ class DeskbarWindow(QMainWindow):
                     f"{prefix} · Switch input to {inp.name}",
                     lambda mid=mon.id, code=inp.code, iname=inp.name: self._switch_monitor_input(mid, code, iname),
                 ))
+        scale_mons = [m for m in self._monitors if len(getattr(m, "supported_scales", ())) >= 2]
+        multi_scale_mons = len(scale_mons) >= 2
+        for mon in scale_mons:
+            rec = getattr(mon, "recommended_scale", None)
+            prefix = f"Display · {mon.name}" if multi_scale_mons else "Display"
+            for pct in mon.supported_scales:
+                suffix = " (Recommended)" if rec == pct else ""
+                items.append((
+                    f"{prefix} · Scale {pct}%{suffix}",
+                    lambda mid=mon.id, p=pct, mname=mon.name: self._switch_monitor_scale(mid, p, mname),
+                ))
         items.append(("Display · Keep Awake (30 minutes)", lambda: self._set_awake(True, duration_minutes=30)))
         items.append(("Display · Keep Awake (1 hour)", lambda: self._set_awake(True, duration_minutes=60)))
         items.append(("Display · Keep Awake (2 hours)", lambda: self._set_awake(True, duration_minutes=120)))
@@ -2171,6 +2200,8 @@ class DeskbarWindow(QMainWindow):
             self.btn_awake_menu.setIcon(vector_icon("chevron_down", t["muted"], 9))
         if hasattr(self, "btn_display_input"):
             self.btn_display_input.setIcon(vector_icon("chevron_down", t["muted"], 10))
+        if hasattr(self, "btn_display_scale"):
+            self.btn_display_scale.setIcon(vector_icon("chevron_down", t["muted"], 10))
         if hasattr(self, "btn_mic_menu"):
             self.btn_mic_menu.setIcon(vector_icon("chevron_down", t["muted"], 9))
         if hasattr(self, "btn_custom_color"):
@@ -2306,8 +2337,8 @@ class DeskbarWindow(QMainWindow):
         ]
         for _, sl, _, _ in getattr(self, "_app_mixer_rows", ()):
             themed_widgets.append(sl)
-        for _, sl, _, _, _ in getattr(self, "_monitor_rows", ()):
-            themed_widgets.append(sl)
+        for row in getattr(self, "_monitor_rows", ()):
+            themed_widgets.append(row[1])
         for _, _, _, dr_bar in getattr(self, "_drive_rows", ()):
             themed_widgets.append(dr_bar)
         for widget in themed_widgets:
@@ -2587,6 +2618,7 @@ class DeskbarWindow(QMainWindow):
         if monitors is not None:
             self._monitors = list(monitors)
             self._sync_display_input_button()
+            self._sync_display_scale_button()
 
         self._apply_theme(dark, self._accent)
         self._sync_awake_state()
@@ -2643,7 +2675,8 @@ class DeskbarWindow(QMainWindow):
 
         if vol_pair is not None or monitors is not None or self.preview:
             available = self.display_mgr.brightness_available
-            multi_mon = len(self._monitors) >= 2 and available
+            has_multi_controls = available or any(len(getattr(m, "supported_scales", ())) >= 2 for m in self._monitors)
+            multi_mon = len(self._monitors) >= 2 and has_multi_controls
             self.slider_brightness.setEnabled(available)
             if hasattr(self, "slider_displays_master"):
                 self.slider_displays_master.setEnabled(available)
@@ -2663,10 +2696,14 @@ class DeskbarWindow(QMainWindow):
                     self.slider_displays_master.setValue(b_val)
                     self.slider_displays_master.blockSignals(False)
                     self.displays_master_value.setText(f"{b_val}%" if available else "—")
-                self.brightness_label.setText(self._brightness_text(b_val) if available else "Unavailable")
+                if available:
+                    self.brightness_label.setText(self._brightness_text(b_val))
+                else:
+                    self.brightness_label.setText("Displays ›" if multi_mon else "Unavailable")
             if monitors is not None:
                 self._sync_monitors(self._monitors)
                 self._sync_display_input_button()
+                self._sync_display_scale_button()
 
         if stats:
             razer_installed = getattr(stats, "razer_installed", True)
@@ -3855,7 +3892,7 @@ class DeskbarWindow(QMainWindow):
         val = max(0, min(100, int(value)))
         for row in self._monitor_rows:
             slider, val_lbl = row[1], row[2]
-            if not slider.isSliderDown():
+            if slider.isEnabled() and not slider.isSliderDown():
                 slider.blockSignals(True)
                 slider.setValue(val)
                 slider.blockSignals(False)
@@ -3938,10 +3975,99 @@ class DeskbarWindow(QMainWindow):
         controls = (self.btn_display_input,) if hasattr(self, "btn_display_input") else ()
         self._run("display-input", work, controls=controls, done=done)
 
+    def _sync_display_scale_button(self):
+        if not hasattr(self, "btn_display_scale"):
+            return
+        scale_mons = [m for m in self._monitors if len(getattr(m, "supported_scales", ())) >= 2]
+        if not scale_mons:
+            self.btn_display_scale.hide()
+            return
+        primary = next((m for m in scale_mons if getattr(m, "is_primary", False)), scale_mons[0])
+        cur = getattr(primary, "scale_percent", None)
+        rec = getattr(primary, "recommended_scale", None)
+        self.btn_display_scale.setText(f"{cur}%" if cur is not None else "Scale")
+        if cur is not None and rec == cur:
+            tip = f"{primary.name} scale: {cur}% (Recommended — click to change)"
+        elif cur is not None:
+            tip = f"{primary.name} scale: {cur}% (click to change)"
+        else:
+            tip = f"Change {primary.name} display scale"
+        self.btn_display_scale.setToolTip(tip)
+        self.btn_display_scale.show()
+
+    def _display_scale_menu_for_monitor(self, mon, anchor: QWidget) -> None:
+        scales = tuple(getattr(mon, "supported_scales", ()) or ())
+        if len(scales) < 2:
+            return
+        menu = QMenu(anchor)
+        cur = getattr(mon, "scale_percent", None)
+        rec = getattr(mon, "recommended_scale", None)
+        for pct in scales:
+            lbl = f"{pct}% (Recommended)" if rec == pct else f"{pct}%"
+            act = QAction(lbl, menu)
+            act.setCheckable(True)
+            act.setChecked(cur == pct)
+            act.triggered.connect(
+                lambda checked=False, mid=mon.id, p=pct, mname=mon.name: self._switch_monitor_scale(mid, p, mname)
+            )
+            menu.addAction(act)
+        menu.exec(anchor.mapToGlobal(QPoint(0, anchor.height())))
+
+    def _open_display_scale_menu(self):
+        scale_mons = [m for m in self._monitors if len(getattr(m, "supported_scales", ())) >= 2]
+        if not scale_mons:
+            return
+        if len(scale_mons) == 1:
+            self._display_scale_menu_for_monitor(scale_mons[0], self.btn_display_scale)
+            return
+        menu = QMenu(self.btn_display_scale)
+        for mon in scale_mons:
+            menu.addSection(mon.name)
+            cur = getattr(mon, "scale_percent", None)
+            rec = getattr(mon, "recommended_scale", None)
+            for pct in mon.supported_scales:
+                lbl = f"{pct}% (Recommended)" if rec == pct else f"{pct}%"
+                act = QAction(lbl, menu)
+                act.setCheckable(True)
+                act.setChecked(cur == pct)
+                act.triggered.connect(
+                    lambda checked=False, mid=mon.id, p=pct, mname=mon.name: self._switch_monitor_scale(mid, p, mname)
+                )
+                menu.addAction(act)
+        menu.exec(self.btn_display_scale.mapToGlobal(QPoint(0, self.btn_display_scale.height())))
+
+    def _switch_monitor_scale(self, monitor_id: str, scale_percent: int, monitor_name: str = ""):
+        if not hasattr(self.display_mgr, "set_monitor_scale"):
+            return
+        pct = int(scale_percent)
+
+        def work():
+            ok = self.display_mgr.set_monitor_scale(monitor_id, pct)
+            if not ok:
+                raise OSError(getattr(self.display_mgr, "last_error", "") or f"Display rejected {pct}% scaling")
+            return True
+
+        def done(result, failed):
+            if not failed:
+                for mon in self._monitors:
+                    if mon.id == monitor_id:
+                        mon.scale_percent = pct
+                self._sync_display_scale_button()
+                if hasattr(self, "controls_stack") and self.controls_stack.currentIndex() == 2:
+                    self._sync_monitors(self._monitors)
+                multi = len([m for m in self._monitors if len(getattr(m, "supported_scales", ())) >= 2]) >= 2
+                msg = f"{monitor_name} scale set to {pct}%" if (multi and monitor_name) else f"Display scale set to {pct}%"
+                self._toast(msg, kind="success")
+            self._poll()
+
+        controls = (self.btn_display_scale,) if hasattr(self, "btn_display_scale") else ()
+        self._run("display-scale", work, controls=controls, done=done)
+
     def _sync_monitors(self, monitors):
         clean_monitors = list(monitors or [])[:6]
         self._monitors = clean_monitors
         self._sync_display_input_button()
+        self._sync_display_scale_button()
         if hasattr(self, "displays_count_label"):
             self.displays_count_label.setText(f"{len(clean_monitors)} displays" if len(clean_monitors) != 1 else "1 display")
         if not hasattr(self, "monitors_container"):
@@ -3988,6 +4114,9 @@ class DeskbarWindow(QMainWindow):
                 val_lbl.setFixedWidth(34)
                 top.addWidget(val_lbl)
                 rl.addLayout(top)
+                bottom = QHBoxLayout()
+                bottom.setContentsMargins(0, 0, 0, 0)
+                bottom.setSpacing(6)
                 slider = ClickSlider(
                     Qt.Orientation.Horizontal,
                     icon_name="brightness",
@@ -3997,19 +4126,31 @@ class DeskbarWindow(QMainWindow):
                 )
                 slider.setObjectName("AppMixerSlider")
                 slider.setRange(0, 100)
-                rl.addWidget(slider)
+                bottom.addWidget(slider, 1)
+                scale_btn = self._button("100%", None, role="pillSegment", tip="Change display scaling")
+                apply_tabular_figures(scale_btn)
+                scale_btn.setFixedHeight(20)
+                scale_btn.setIconSize(QSize(9, 9))
+                scale_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+                scale_btn.hide()
+                bottom.addWidget(scale_btn)
+                rl.addLayout(bottom)
                 slider.valueChanged.connect(
                     lambda val, s=slider, v_lbl=val_lbl: self._on_monitor_slider(s, v_lbl, val)
                 )
                 in_btn.clicked.connect(
                     lambda checked=False, b=in_btn: self._on_monitor_row_input(b)
                 )
+                scale_btn.clicked.connect(
+                    lambda checked=False, b=scale_btn: self._on_monitor_row_scale(b)
+                )
                 self.monitors_layout.addWidget(row_w)
-                self._monitor_rows.append(((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay)))
+                self._monitor_rows.append(((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay), scale_btn))
 
         t = tokens(bool(self._dark), self._accent, high_contrast=self._high_contrast)
         chevron = vector_icon("chevron_down", t["muted"], 10)
-        for ((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay)), mon in zip(self._monitor_rows, clean_monitors):
+        chevron_sm = vector_icon("chevron_down", t["muted"], 9)
+        for ((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay), scale_btn), mon in zip(self._monitor_rows, clean_monitors):
             icon_name = "laptop" if getattr(mon, "method", "") == "wmi" else "display"
             icon_lbl.setPixmap(vector_icon(icon_name, t["muted"], 13).pixmap(13, 13))
             inputs = tuple(getattr(mon, "inputs", ()) or ())
@@ -4019,6 +4160,7 @@ class DeskbarWindow(QMainWindow):
             name_lbl.setToolTip(mon.name)
             slider.setProperty("monitorId", mon.id)
             in_btn.setProperty("monitorId", mon.id)
+            scale_btn.setProperty("monitorId", mon.id)
             if 2 <= len(inputs) <= 4:
                 in_btn.hide()
                 _clear_layout(in_pills_lay)
@@ -4044,13 +4186,39 @@ class DeskbarWindow(QMainWindow):
             else:
                 in_pills_host.hide()
                 in_btn.hide()
-            key = f"mon-bright-{mon.id}"
-            busy = key in self._jobs or self._is_throttled(key)
-            if not slider.isSliderDown() and not busy:
-                slider.blockSignals(True)
-                slider.setValue(mon.brightness)
-                slider.blockSignals(False)
-                val_lbl.setText(f"{mon.brightness}%")
+            scales = tuple(getattr(mon, "supported_scales", ()) or ())
+            if len(scales) >= 2:
+                cur_scale = getattr(mon, "scale_percent", None)
+                rec_scale = getattr(mon, "recommended_scale", None)
+                scale_btn.setText(f"{cur_scale}%" if cur_scale is not None else "Scale")
+                scale_btn.setIcon(chevron_sm)
+                if cur_scale is not None and rec_scale == cur_scale:
+                    scale_btn.setToolTip(f"{mon.name} scale: {cur_scale}% (Recommended)")
+                elif cur_scale is not None:
+                    scale_btn.setToolTip(f"{mon.name} scale: {cur_scale}%")
+                else:
+                    scale_btn.setToolTip(f"Change {mon.name} display scale")
+                scale_btn.show()
+            else:
+                scale_btn.hide()
+            bright_ok = bool(getattr(mon, "brightness_supported", True))
+            slider.setEnabled(bright_ok)
+            if not bright_ok:
+                val_lbl.setText("—")
+            else:
+                key = f"mon-bright-{mon.id}"
+                busy = key in self._jobs or self._is_throttled(key)
+                if not slider.isSliderDown() and not busy:
+                    slider.blockSignals(True)
+                    slider.setValue(mon.brightness)
+                    slider.blockSignals(False)
+                    val_lbl.setText(f"{mon.brightness}%")
+
+    def _on_monitor_row_scale(self, btn: QPushButton):
+        mon_id = btn.property("monitorId") or ""
+        mon = next((m for m in self._monitors if m.id == mon_id), None)
+        if mon is not None:
+            self._display_scale_menu_for_monitor(mon, btn)
 
     def _on_monitor_row_input(self, btn: QPushButton):
         mon_id = btn.property("monitorId") or ""

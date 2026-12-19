@@ -45,6 +45,20 @@ class MonitorInput:
     short_name: str
 
 
+@dataclass(frozen=True)
+class DisplayScaleInfo:
+    id: str
+    gdi_device: str
+    name: str
+    adapter_low: int
+    adapter_high: int
+    source_id: int
+    scale_percent: int
+    recommended_scale: int
+    supported_scales: tuple[int, ...]
+    is_primary: bool = False
+
+
 @dataclass
 class MonitorInfo:
     id: str
@@ -54,6 +68,323 @@ class MonitorInfo:
     display_index: int
     inputs: tuple[MonitorInput, ...] = ()
     current_input: Optional[int] = None
+    scale_percent: Optional[int] = None
+    supported_scales: tuple[int, ...] = ()
+    recommended_scale: Optional[int] = None
+    gdi_device: str = ""
+    scale_id: str = ""
+    is_primary: bool = False
+    brightness_supported: bool = True
+
+
+QDC_ONLY_ACTIVE_PATHS = 0x00000002
+ERROR_INSUFFICIENT_BUFFER = 122
+DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE = 1
+DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
+DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2
+DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE = -3
+DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE = -4
+DISPLAY_SCALE_VALUES: tuple[int, ...] = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
+
+
+def resolve_dpi_scale_range(min_rel: int, cur_rel: int, max_rel: int) -> tuple[int, int, tuple[int, ...]]:
+    """Translate Windows CCD relative DPI scale offsets into (current%, recommended%, supported%)."""
+    max_table = len(DISPLAY_SCALE_VALUES) - 1
+    rec_idx = max(0, min(max_table, -int(min_rel)))
+    min_idx = max(0, min(rec_idx, rec_idx + int(min_rel)))
+    max_idx = max(min_idx, min(max_table, rec_idx + int(max_rel)))
+    cur_idx = max(min_idx, min(max_idx, rec_idx + int(cur_rel)))
+    return (
+        DISPLAY_SCALE_VALUES[cur_idx],
+        DISPLAY_SCALE_VALUES[rec_idx],
+        DISPLAY_SCALE_VALUES[min_idx : max_idx + 1],
+    )
+
+
+def compute_dpi_scale_relative(target_percent: int, min_rel: int, max_rel: int) -> int:
+    """Compute the signed Windows CCD scaleRel offset for a target percentage."""
+    pct = int(target_percent)
+    if pct not in DISPLAY_SCALE_VALUES:
+        raise ValueError(f"Unsupported display scale: {pct}%")
+    _, _, supported = resolve_dpi_scale_range(min_rel, 0, max_rel)
+    if pct not in supported:
+        raise ValueError(f"Display does not support {pct}% scaling")
+    rec_idx = max(0, min(len(DISPLAY_SCALE_VALUES) - 1, -int(min_rel)))
+    target_idx = DISPLAY_SCALE_VALUES.index(pct)
+    return int(target_idx - rec_idx)
+
+
+class _LUID(ctypes.Structure):
+    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
+
+
+class _POINTL(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _DISPLAYCONFIG_RATIONAL(ctypes.Structure):
+    _fields_ = [("Numerator", ctypes.c_uint32), ("Denominator", ctypes.c_uint32)]
+
+
+class _DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("adapterId", _LUID),
+        ("id", ctypes.c_uint32),
+        ("modeInfoIdx", ctypes.c_uint32),
+        ("statusFlags", ctypes.c_uint32),
+    ]
+
+
+class _DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
+    _fields_ = [
+        ("adapterId", _LUID),
+        ("id", ctypes.c_uint32),
+        ("modeInfoIdx", ctypes.c_uint32),
+        ("outputTechnology", ctypes.c_uint32),
+        ("rotation", ctypes.c_uint32),
+        ("scaling", ctypes.c_uint32),
+        ("refreshRate", _DISPLAYCONFIG_RATIONAL),
+        ("scanLineOrdering", ctypes.c_uint32),
+        ("targetAvailable", wintypes.BOOL),
+        ("statusFlags", ctypes.c_uint32),
+    ]
+
+
+class _DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
+    _fields_ = [
+        ("sourceInfo", _DISPLAYCONFIG_PATH_SOURCE_INFO),
+        ("targetInfo", _DISPLAYCONFIG_PATH_TARGET_INFO),
+        ("flags", ctypes.c_uint32),
+    ]
+
+
+class _DISPLAYCONFIG_SOURCE_MODE(ctypes.Structure):
+    _fields_ = [
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("pixelFormat", ctypes.c_uint32),
+        ("position", _POINTL),
+    ]
+
+
+class _DISPLAYCONFIG_MODE_INFO_UNION(ctypes.Union):
+    _fields_ = [
+        ("sourceMode", _DISPLAYCONFIG_SOURCE_MODE),
+        ("padding", ctypes.c_byte * 48),
+    ]
+
+
+class _DISPLAYCONFIG_MODE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("infoType", ctypes.c_uint32),
+        ("id", ctypes.c_uint32),
+        ("adapterId", _LUID),
+        ("u", _DISPLAYCONFIG_MODE_INFO_UNION),
+    ]
+
+
+class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int32),
+        ("size", ctypes.c_uint32),
+        ("adapterId", _LUID),
+        ("id", ctypes.c_uint32),
+    ]
+
+
+class _DISPLAYCONFIG_SOURCE_DEVICE_NAME(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("viewGdiDeviceName", ctypes.c_wchar * 32),
+    ]
+
+
+class _DISPLAYCONFIG_TARGET_DEVICE_NAME(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("flags", ctypes.c_uint32),
+        ("outputTechnology", ctypes.c_uint32),
+        ("edidManufactureId", ctypes.c_uint16),
+        ("edidProductCodeId", ctypes.c_uint16),
+        ("connectorInstance", ctypes.c_uint32),
+        ("monitorFriendlyDeviceName", ctypes.c_wchar * 64),
+        ("monitorDevicePath", ctypes.c_wchar * 128),
+    ]
+
+
+class _DISPLAYCONFIG_GET_DPI_SCALE(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("minScaleRel", ctypes.c_int32),
+        ("curScaleRel", ctypes.c_int32),
+        ("maxScaleRel", ctypes.c_int32),
+    ]
+
+
+class _DISPLAYCONFIG_SET_DPI_SCALE(ctypes.Structure):
+    _fields_ = [
+        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
+        ("scaleRel", ctypes.c_int32),
+    ]
+
+
+def _ccd_user32():
+    user32 = ctypes.windll.user32
+    if not getattr(user32, "_deskbar_ccd_configured", False):
+        user32.GetDisplayConfigBufferSizes.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
+        user32.GetDisplayConfigBufferSizes.restype = ctypes.c_long
+        user32.QueryDisplayConfig.argtypes = [
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        user32.QueryDisplayConfig.restype = ctypes.c_long
+        user32.DisplayConfigGetDeviceInfo.argtypes = [ctypes.c_void_p]
+        user32.DisplayConfigGetDeviceInfo.restype = ctypes.c_long
+        user32.DisplayConfigSetDeviceInfo.argtypes = [ctypes.c_void_p]
+        user32.DisplayConfigSetDeviceInfo.restype = ctypes.c_long
+        user32._deskbar_ccd_configured = True
+    return user32
+
+
+def _native_ccd_probe() -> list[DisplayScaleInfo]:
+    """Query active Windows displays and their native DPI scaling options via CCD."""
+    if sys.platform != "win32":
+        return []
+    try:
+        user32 = _ccd_user32()
+        paths = None
+        modes = None
+        num_paths = ctypes.c_uint32(0)
+        num_modes = ctypes.c_uint32(0)
+        for _ in range(3):
+            rc = user32.GetDisplayConfigBufferSizes(
+                QDC_ONLY_ACTIVE_PATHS,
+                ctypes.byref(num_paths),
+                ctypes.byref(num_modes),
+            )
+            if rc != 0 or num_paths.value == 0:
+                return []
+            paths = (_DISPLAYCONFIG_PATH_INFO * num_paths.value)()
+            modes = (_DISPLAYCONFIG_MODE_INFO * max(1, num_modes.value))()
+            rc = user32.QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                ctypes.byref(num_paths),
+                paths,
+                ctypes.byref(num_modes),
+                modes,
+                None,
+            )
+            if rc == 0:
+                break
+            if rc != ERROR_INSUFFICIENT_BUFFER:
+                return []
+        else:
+            return []
+
+        results: list[DisplayScaleInfo] = []
+        seen_sources: set[tuple[int, int, int]] = set()
+        name_counts: dict[str, int] = {}
+        for i in range(num_paths.value):
+            p = paths[i]
+            src_key = (int(p.sourceInfo.adapterId.LowPart), int(p.sourceInfo.adapterId.HighPart), int(p.sourceInfo.id))
+            if src_key in seen_sources:
+                continue
+            seen_sources.add(src_key)
+
+            dpi = _DISPLAYCONFIG_GET_DPI_SCALE()
+            dpi.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE
+            dpi.header.size = ctypes.sizeof(dpi)
+            dpi.header.adapterId = p.sourceInfo.adapterId
+            dpi.header.id = p.sourceInfo.id
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(dpi)) != 0:
+                continue
+            cur_scale, rec_scale, supported = resolve_dpi_scale_range(
+                dpi.minScaleRel, dpi.curScaleRel, dpi.maxScaleRel
+            )
+
+            src_name = _DISPLAYCONFIG_SOURCE_DEVICE_NAME()
+            src_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+            src_name.header.size = ctypes.sizeof(src_name)
+            src_name.header.adapterId = p.sourceInfo.adapterId
+            src_name.header.id = p.sourceInfo.id
+            gdi_device = ""
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(src_name)) == 0:
+                gdi_device = src_name.viewGdiDeviceName.strip()
+
+            tgt_name = _DISPLAYCONFIG_TARGET_DEVICE_NAME()
+            tgt_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME
+            tgt_name.header.size = ctypes.sizeof(tgt_name)
+            tgt_name.header.adapterId = p.targetInfo.adapterId
+            tgt_name.header.id = p.targetInfo.id
+            friendly = ""
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(tgt_name)) == 0:
+                friendly = tgt_name.monitorFriendlyDeviceName.strip()
+
+            is_primary = False
+            mode_idx = int(p.sourceInfo.modeInfoIdx)
+            if 0 <= mode_idx < num_modes.value:
+                m = modes[mode_idx]
+                if m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE:
+                    is_primary = m.u.sourceMode.position.x == 0 and m.u.sourceMode.position.y == 0
+
+            base_name = friendly or gdi_device.replace("\\\\.\\", "") or f"Display {len(results) + 1}"
+            cnt = name_counts.get(base_name, 0) + 1
+            name_counts[base_name] = cnt
+            display_name = base_name if cnt == 1 else f"{base_name} ({cnt})"
+
+            results.append(
+                DisplayScaleInfo(
+                    id=f"ccd:{src_key[0]}:{src_key[1]}:{src_key[2]}",
+                    gdi_device=gdi_device,
+                    name=display_name,
+                    adapter_low=src_key[0],
+                    adapter_high=src_key[1],
+                    source_id=src_key[2],
+                    scale_percent=cur_scale,
+                    recommended_scale=rec_scale,
+                    supported_scales=supported,
+                    is_primary=is_primary,
+                )
+            )
+        results.sort(key=lambda d: (0 if d.is_primary else 1, d.gdi_device.lower(), d.source_id))
+        return results
+    except Exception:
+        return []
+
+
+def _native_ccd_set_scale(adapter_low: int, adapter_high: int, source_id: int, scale_percent: int) -> bool:
+    """Apply a native Windows DisplayConfig DPI scale percentage immediately."""
+    if sys.platform != "win32":
+        return False
+    user32 = _ccd_user32()
+    luid = _LUID(LowPart=int(adapter_low), HighPart=int(adapter_high))
+
+    dpi = _DISPLAYCONFIG_GET_DPI_SCALE()
+    dpi.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_DPI_SCALE
+    dpi.header.size = ctypes.sizeof(dpi)
+    dpi.header.adapterId = luid
+    dpi.header.id = int(source_id)
+    rc = user32.DisplayConfigGetDeviceInfo(ctypes.byref(dpi))
+    if rc != 0:
+        return False
+
+    scale_rel = compute_dpi_scale_relative(scale_percent, dpi.minScaleRel, dpi.maxScaleRel)
+
+    pkt = _DISPLAYCONFIG_SET_DPI_SCALE()
+    pkt.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_DPI_SCALE
+    pkt.header.size = ctypes.sizeof(pkt)
+    pkt.header.adapterId = luid
+    pkt.header.id = int(source_id)
+    pkt.scaleRel = scale_rel
+    return user32.DisplayConfigSetDeviceInfo(ctypes.byref(pkt)) == 0
 
 
 _VCP_CAPS_CACHE: dict[tuple[int, str], tuple[MonitorInput, ...]] = {}
@@ -187,7 +518,9 @@ def _with_dxva2_monitors(callback) -> None:
         mi = _MONITORINFOEXW()
         mi.cbSize = ctypes.sizeof(mi)
         dev_name = ""
+        gdi_device = ""
         if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            gdi_device = mi.szDevice.strip()
             dd = _DISPLAY_DEVICEW()
             dd.cb = ctypes.sizeof(dd)
             if user32.EnumDisplayDevicesW(mi.szDevice, 0, ctypes.byref(dd), 0):
@@ -202,7 +535,7 @@ def _with_dxva2_monitors(callback) -> None:
             for i in range(cnt.value):
                 handle = arr[i].hPhysicalMonitor
                 desc = arr[i].szPhysicalMonitorDescription.strip()
-                handled = callback(dxva2, phys_index, handle, dev_name or desc)
+                handled = callback(dxva2, phys_index, handle, dev_name or desc, gdi_device)
                 if handled:
                     phys_index += 1
         finally:
@@ -264,7 +597,7 @@ def _native_dxva2_probe() -> list[MonitorInfo]:
     monitors_out: list[MonitorInfo] = []
     name_counts: dict[str, int] = {}
 
-    def _probe_one(dxva2, phys_index: int, handle, raw_name: str) -> bool:
+    def _probe_one(dxva2, phys_index: int, handle, raw_name: str, gdi_device: str = "") -> bool:
         lo, cur, hi = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
         if not dxva2.GetMonitorBrightness(handle, ctypes.byref(lo), ctypes.byref(cur), ctypes.byref(hi)):
             return False
@@ -285,6 +618,7 @@ def _native_dxva2_probe() -> list[MonitorInfo]:
                 display_index=phys_index,
                 inputs=inputs,
                 current_input=current_input,
+                gdi_device=gdi_device,
             )
         )
         return True
@@ -300,7 +634,7 @@ def _native_dxva2_set_input(input_code: int, target_index: Optional[int] = None)
     code = int(input_code) & 0xFF
     applied = [False]
 
-    def _set_one(dxva2, phys_index: int, handle, _raw_name: str) -> bool:
+    def _set_one(dxva2, phys_index: int, handle, _raw_name: str, _gdi_device: str = "") -> bool:
         lo, cur, hi = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
         if not dxva2.GetMonitorBrightness(handle, ctypes.byref(lo), ctypes.byref(cur), ctypes.byref(hi)) or hi.value <= lo.value:
             return False
@@ -321,7 +655,7 @@ def _native_dxva2_set(value: int, target_index: Optional[int] = None) -> bool:
     val = max(0, min(100, int(value)))
     applied = [False]
 
-    def _set_one(dxva2, phys_index: int, handle, _raw_name: str) -> bool:
+    def _set_one(dxva2, phys_index: int, handle, _raw_name: str, _gdi_device: str = "") -> bool:
         lo, cur, hi = wintypes.DWORD(), wintypes.DWORD(), wintypes.DWORD()
         if not dxva2.GetMonitorBrightness(handle, ctypes.byref(lo), ctypes.byref(cur), ctypes.byref(hi)) or hi.value <= lo.value:
             return False
@@ -348,6 +682,7 @@ class DisplayPowerManager:
         self._worker_running = False
         self._methods: list[str] = []
         self._monitors: list[MonitorInfo] = []
+        self._display_scales: list[DisplayScaleInfo] = []
         self._monitor_count: int = 0
         self.caffeine_active = False
         self.brightness_available = False
@@ -450,9 +785,173 @@ class DisplayPowerManager:
     def get_brightness(self) -> int:
         return self._brightness_cached
 
-    def list_monitors(self) -> list[MonitorInfo]:
+    def list_display_scales(self) -> list[DisplayScaleInfo]:
+        scales = _native_ccd_probe()
         with self._brightness_lock:
-            return [MonitorInfo(**vars(m)) for m in self._monitors]
+            self._display_scales = list(scales)
+        return list(scales)
+
+    @staticmethod
+    def _merge_monitor_scales(
+        monitors: list[MonitorInfo],
+        scales: list[DisplayScaleInfo],
+    ) -> list[MonitorInfo]:
+        merged = [MonitorInfo(**vars(m)) for m in monitors]
+        if not scales:
+            return merged
+        if not merged:
+            return [
+                MonitorInfo(
+                    id=sc.id,
+                    name=sc.name,
+                    brightness=0,
+                    method="ccd",
+                    display_index=idx,
+                    scale_percent=sc.scale_percent,
+                    supported_scales=sc.supported_scales,
+                    recommended_scale=sc.recommended_scale,
+                    gdi_device=sc.gdi_device,
+                    scale_id=sc.id,
+                    is_primary=sc.is_primary,
+                    brightness_supported=False,
+                )
+                for idx, sc in enumerate(scales)
+            ]
+
+        used_scale_ids: set[str] = set()
+        by_gdi = {sc.gdi_device.lower(): sc for sc in scales if sc.gdi_device}
+        by_name = {sc.name.lower(): sc for sc in scales if sc.name}
+
+        def _attach(mon: MonitorInfo, sc: DisplayScaleInfo) -> None:
+            mon.scale_percent = sc.scale_percent
+            mon.supported_scales = sc.supported_scales
+            mon.recommended_scale = sc.recommended_scale
+            if not mon.gdi_device:
+                mon.gdi_device = sc.gdi_device
+            mon.scale_id = sc.id
+            mon.is_primary = sc.is_primary
+            if sc.name and (not mon.name or mon.name.lower().startswith("generic ") or mon.name.lower().startswith("display ")):
+                mon.name = sc.name
+            used_scale_ids.add(sc.id)
+
+        # Pass 1: exact GDI device match (e.g. \\.\DISPLAY1)
+        for mon in merged:
+            if mon.gdi_device:
+                sc = by_gdi.get(mon.gdi_device.lower())
+                if sc is not None and sc.id not in used_scale_ids:
+                    _attach(mon, sc)
+
+        # Pass 2: friendly name match
+        for mon in merged:
+            if mon.scale_id:
+                continue
+            sc = by_name.get(mon.name.lower())
+            if sc is not None and sc.id not in used_scale_ids:
+                _attach(mon, sc)
+
+        # Pass 3: positional fallback for monitors without GDI match
+        remaining = [sc for sc in scales if sc.id not in used_scale_ids]
+        rem_iter = iter(remaining)
+        for mon in merged:
+            if mon.scale_id:
+                continue
+            sc = next(rem_iter, None)
+            if sc is not None:
+                _attach(mon, sc)
+
+        # If every brightness monitor had an explicit GDI device (real DXVA2 probe),
+        # append any remaining active CCD displays whose DDC/CI brightness is off.
+        if all(bool(m.gdi_device) for m in monitors):
+            for idx, sc in enumerate(scales):
+                if sc.id in used_scale_ids:
+                    continue
+                merged.append(
+                    MonitorInfo(
+                        id=sc.id,
+                        name=sc.name,
+                        brightness=0,
+                        method="ccd",
+                        display_index=len(merged) + idx,
+                        scale_percent=sc.scale_percent,
+                        supported_scales=sc.supported_scales,
+                        recommended_scale=sc.recommended_scale,
+                        gdi_device=sc.gdi_device,
+                        scale_id=sc.id,
+                        is_primary=sc.is_primary,
+                        brightness_supported=False,
+                    )
+                )
+        return merged
+
+    def list_monitors(self) -> list[MonitorInfo]:
+        scales = _native_ccd_probe()
+        with self._brightness_lock:
+            self._display_scales = list(scales)
+            base = [MonitorInfo(**vars(m)) for m in self._monitors]
+        return self._merge_monitor_scales(base, scales)
+
+    def set_monitor_scale(self, monitor_id: Optional[str], scale_percent: int) -> bool:
+        try:
+            pct = int(scale_percent)
+            scales = _native_ccd_probe()
+            with self._brightness_lock:
+                if scales:
+                    self._display_scales = list(scales)
+                else:
+                    scales = list(self._display_scales)
+                monitors = list(self._monitors)
+            if not scales:
+                raise OSError("No active Windows displays found for scaling")
+
+            target: Optional[DisplayScaleInfo] = None
+            if not monitor_id:
+                target = next((s for s in scales if s.is_primary), scales[0])
+            else:
+                mid_low = str(monitor_id).lower()
+                target = next(
+                    (s for s in scales if s.id.lower() == mid_low or (s.gdi_device and s.gdi_device.lower() == mid_low)),
+                    None,
+                )
+                if target is None:
+                    merged = self._merge_monitor_scales(monitors, scales)
+                    mon = next((m for m in merged if m.id == monitor_id), None)
+                    if mon is not None and mon.scale_id:
+                        target = next((s for s in scales if s.id == mon.scale_id), None)
+                    elif len(scales) == 1:
+                        target = scales[0]
+            if target is None:
+                raise OSError(f"Display {monitor_id!r} not found")
+
+            if target.supported_scales and pct not in target.supported_scales:
+                raise ValueError(f"{target.name} does not support {pct}% scaling")
+
+            if not _native_ccd_set_scale(target.adapter_low, target.adapter_high, target.source_id, pct):
+                raise OSError(f"Windows rejected {pct}% scaling for {target.name}")
+
+            with self._brightness_lock:
+                self._display_scales = [
+                    DisplayScaleInfo(
+                        id=s.id,
+                        gdi_device=s.gdi_device,
+                        name=s.name,
+                        adapter_low=s.adapter_low,
+                        adapter_high=s.adapter_high,
+                        source_id=s.source_id,
+                        scale_percent=pct if s.id == target.id else s.scale_percent,
+                        recommended_scale=s.recommended_scale,
+                        supported_scales=s.supported_scales,
+                        is_primary=s.is_primary,
+                    )
+                    for s in scales
+                ]
+                for m in self._monitors:
+                    if m.id == monitor_id or m.scale_id == target.id or (m.gdi_device and target.gdi_device and m.gdi_device.lower() == target.gdi_device.lower()):
+                        m.scale_percent = pct
+            self.last_error = ""
+            return True
+        except Exception as exc:
+            self.last_error = f"Display scaling failed: {exc}"
+            return False
 
     def set_monitor_brightness(self, monitor_id: str, value: int) -> bool:
         comtypes.CoInitialize()
@@ -554,30 +1053,6 @@ class DisplayPowerManager:
             return True
         except Exception as exc:
             self.last_error = f"Monitor did not accept brightness: {exc}"
-            return False
-        finally:
-            comtypes.CoUninitialize()
-
-    def set_monitor_input(self, monitor_id: str, input_code: int) -> bool:
-        comtypes.CoInitialize()
-        try:
-            code = int(input_code) & 0xFF
-            with self._brightness_lock:
-                target = next((m for m in self._monitors if m.id == monitor_id), None)
-                if target is None and len(self._monitors) == 1:
-                    target = self._monitors[0]
-                target_idx = target.display_index if target is not None else None
-                target_id = target.id if target is not None else monitor_id
-            if not _native_dxva2_set_input(code, target_index=target_idx):
-                raise OSError("Monitor did not accept input change")
-            with self._brightness_lock:
-                for m in self._monitors:
-                    if m.id == target_id:
-                        m.current_input = code
-            self.last_error = ""
-            return True
-        except Exception as exc:
-            self.last_error = f"Monitor did not accept input change: {exc}"
             return False
         finally:
             comtypes.CoUninitialize()

@@ -877,6 +877,88 @@ class UITests(unittest.TestCase):
             self.window._pending_page_refresh = False
             self.window.preview = True
 
+    def test_display_scaling_card_pill_displays_subview_and_command_palette(self):
+        # 1. Scale pill on Display card renders primary monitor scale without crowding or clipping
+        self.window._open_page(0)
+        self.app.processEvents()
+        self.assertTrue(self.window.btn_display_scale.isVisible())
+        self.assertEqual(self.window.btn_display_scale.text(), "150%")
+        self.assertGreaterEqual(
+            self.window.btn_display_scale.width(),
+            self.window.btn_display_scale.sizeHint().width(),
+        )
+        self.assertEqual(self.window.stack.widget(0).verticalScrollBar().maximum(), 0)
+
+        # 2. Displays sub-view renders per-monitor scale pills cleanly with zero scrolling
+        self.window._set_controls_subview("displays")
+        self.app.processEvents()
+        self.assertEqual(len(self.window._monitor_rows), 3)
+        self.assertEqual(self.window.stack.widget(0).verticalScrollBar().maximum(), 0)
+        row_texts = [row[5].text() for row in self.window._monitor_rows]
+        self.assertEqual(row_texts, ["150%", "100%", "125%"])
+        for row in self.window._monitor_rows:
+            self.assertTrue(row[5].isVisible())
+            self.assertGreaterEqual(row[5].width(), row[5].sizeHint().width())
+
+        # 3. Switching display scale calls DisplayPowerManager and updates pill text
+        self.window.display_mgr.set_monitor_scale.return_value = True
+        self.window._switch_monitor_scale("vcp:0", 125, "Studio Monitor")
+        self.settle()
+        self.window.display_mgr.set_monitor_scale.assert_called_once_with("vcp:0", 125)
+        self.assertEqual(self.window.btn_display_scale.text(), "125%")
+        self.assertEqual(self.window._monitor_rows[0][5].text(), "125%")
+
+        # 4. Ctrl+K command palette exposes Scale actions and triggers scale switch
+        self.window.display_mgr.set_monitor_scale.reset_mock()
+        self.window._open_command_palette()
+        self.window.cmd_input.setText("side display scale 150")
+        self.assertGreaterEqual(len(self.window._cmd_matches), 1)
+        self.assertIn("Scale 150%", self.window._cmd_matches[0][0])
+        self.window._execute_command(0)
+        self.settle()
+        self.window.display_mgr.set_monitor_scale.assert_called_once_with("vcp:1", 150)
+
+        # 5. Multi-monitor CCD-only setup (DDC/CI off) still unlocks Displays sub-view & scale pill
+        self.window._set_controls_subview("main")
+        ccd_only = [
+            MonitorInfo(
+                "ccd:1:0:0",
+                "Primary 4K",
+                0,
+                "ccd",
+                0,
+                scale_percent=150,
+                supported_scales=(100, 125, 150, 175, 200),
+                recommended_scale=150,
+                is_primary=True,
+                brightness_supported=False,
+            ),
+            MonitorInfo(
+                "ccd:1:0:1",
+                "Secondary FHD",
+                0,
+                "ccd",
+                1,
+                scale_percent=100,
+                supported_scales=(100, 125, 150),
+                recommended_scale=100,
+                is_primary=False,
+                brightness_supported=False,
+            ),
+        ]
+        self.window.display_mgr.brightness_available = False
+        self.window._status_result(((50, False), None, True, None, False, [], [], ccd_only), False)
+        self.assertTrue(self.window.brightness_label.isEnabled())
+        self.assertEqual(self.window.brightness_label.text(), "Displays ›")
+        self.assertTrue(self.window.btn_display_scale.isVisible())
+        self.assertEqual(self.window.btn_display_scale.text(), "150%")
+
+        # 6. Monitor without scale support hides the scale pill cleanly
+        no_scale = [MonitorInfo("vcp:0", "Legacy", 60, "vcp", 0)]
+        self.window.display_mgr.brightness_available = True
+        self.window._status_result(((50, False), None, True, None, False, [], [], no_scale), False)
+        self.assertTrue(self.window.btn_display_scale.isHidden())
+
 
 if __name__ == "__main__":
     unittest.main()

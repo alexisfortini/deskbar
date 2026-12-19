@@ -78,9 +78,31 @@ def make_window(app, dark: bool = True) -> DeskbarWindow:
                 MonitorInput(0x13, "USB-C", "USB-C"),
             ),
             current_input=0x11,
+            scale_percent=150,
+            supported_scales=(100, 125, 150, 175, 200, 225, 250),
+            recommended_scale=150,
+            is_primary=True,
         ),
-        MonitorInfo("vcp:1", "Side Display", 54, "vcp", 1),
-        MonitorInfo("wmi:0", "Built-in Display", 82, "wmi", 0),
+        MonitorInfo(
+            "vcp:1",
+            "Side Display",
+            54,
+            "vcp",
+            1,
+            scale_percent=100,
+            supported_scales=(100, 125, 150, 175),
+            recommended_scale=100,
+        ),
+        MonitorInfo(
+            "wmi:0",
+            "Built-in Display",
+            82,
+            "wmi",
+            0,
+            scale_percent=125,
+            supported_scales=(100, 125, 150, 175, 200),
+            recommended_scale=125,
+        ),
     ]
     display.list_monitors.return_value = monitors
 
