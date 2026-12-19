@@ -1268,7 +1268,7 @@ class AccentPicker(QWidget):
         self.dark = dark
         self.high_contrast = False
         self._selected = selected if selected in ACCENT_PRESETS else "blue"
-        self.setFixedHeight(26)
+        self.setFixedHeight(22)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -1277,7 +1277,7 @@ class AccentPicker(QWidget):
         labels = {"blue": "Blue", "indigo": "Indigo", "emerald": "Emerald", "mono": "Monochrome"}
         for key in ACCENT_PRESETS:
             btn = QPushButton("")
-            btn.setFixedSize(26, 26)
+            btn.setFixedSize(22, 22)
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setToolTip(f"{labels.get(key, key)} accent")

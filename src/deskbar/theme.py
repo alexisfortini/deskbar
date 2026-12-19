@@ -586,6 +586,27 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             color: {t['muted']};
             background: transparent;
         }}
+        QPushButton[role="cardAction"] {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            padding: 1px 3px 1px 5px;
+            font-size: 12px;
+            font-weight: 500;
+            color: {t['muted']};
+        }}
+        QPushButton[role="cardAction"]:hover {{
+            background: {t['subtle']};
+            color: {t['text']};
+        }}
+        QPushButton[role="cardAction"]:pressed {{
+            background: {t['pressed']};
+            color: {t['text']};
+        }}
+        QPushButton[role="cardAction"]:disabled {{
+            color: {t['muted']};
+            background: transparent;
+        }}
         QPushButton[role="iconGhost"], QPushButton[role="dangerIconGhost"] {{
             background: transparent;
             border: 1px solid transparent;
@@ -702,7 +723,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
             border: 1px solid transparent;
             border-radius: 5px;
-            padding: 2px 6px;
+            padding: 1px 4px;
             font-size: 12px;
             font-weight: 400;
             color: {t['muted']};
