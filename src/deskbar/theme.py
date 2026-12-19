@@ -419,7 +419,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
             border: none;
             border-radius: 7px;
-            padding: 3px 10px;
+            padding: 2px 9px;
             font-size: 12px;
             font-weight: 600;
             letter-spacing: -0.1px;

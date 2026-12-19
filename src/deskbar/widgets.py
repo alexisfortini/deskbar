@@ -988,7 +988,7 @@ class TabBar(QWidget):
         self._indicator_x = 0.0
         self._indicator_w = 0.0
         self._initialized = False
-        self.setFixedHeight(30)
+        self.setFixedHeight(28)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
@@ -1008,7 +1008,7 @@ class TabBar(QWidget):
             font.setPixelSize(12)
             font.setWeight(QFont.Weight.DemiBold)
             tw = QFontMetrics(font).horizontalAdvance(btn.text())
-            target_w = tw + 24
+            target_w = tw + 20
             if btn.minimumWidth() != target_w:
                 btn.setMinimumWidth(target_w)
 
@@ -1075,7 +1075,7 @@ class TabBar(QWidget):
         p.drawRoundedRect(outer, 8.0, 8.0)
 
         if self._indicator_w > 0:
-            pill = QRectF(self._indicator_x, 2.5, self._indicator_w, max(4.0, self.height() - 5.0))
+            pill = QRectF(self._indicator_x, 2.0, self._indicator_w, max(4.0, self.height() - 4.0))
             p.setBrush(_token_color(t["segment_active"]))
             p.setPen(QPen(_token_color(t["card_border_top"] if self.dark else t["border_hairline"]), 1))
             p.drawRoundedRect(pill, 6.0, 6.0)
