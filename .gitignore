@@ -13,6 +13,7 @@ wheels/
 
 # Compiled local launcher & logs
 Deskbar.exe
+assets/deskbar.icns
 *.log
 
 # Generated local verification captures and diagnostics

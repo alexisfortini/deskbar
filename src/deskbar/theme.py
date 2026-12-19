@@ -311,9 +311,15 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
     if sys.platform == "darwin":
         body_font = "'.AppleSystemUIFont', 'Helvetica Neue'"
         display_font = "'.AppleSystemUIFont', 'Helvetica Neue'"
+        root_bg = (
+            ("rgba(11, 13, 18, 0.78)" if dark else "rgba(242, 244, 247, 0.80)")
+            if not high_contrast
+            else t["bg"]
+        )
     else:
         body_font = "'Segoe UI Variable Text', 'Segoe UI'"
         display_font = "'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI'"
+        root_bg = t["bg"]
     return f"""
         QWidget {{
             font-family: {body_font};
@@ -321,7 +327,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             color: {t['text']};
         }}
         QWidget#RootContainer {{
-            background: {t['bg']};
+            background: {root_bg};
             border: 1px solid {t['border']};
             border-top: 1px solid {t['border_top']};
             border-radius: 10px;

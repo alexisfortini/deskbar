@@ -378,6 +378,134 @@ def parse_macos_bluetooth_audio(raw_json: str) -> list[tuple[str, str, bool]]:
     return results
 
 
+def _fourcc(code: str) -> int:
+    b = code.encode("ascii")
+    return (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]
+
+
+class _AudioObjectPropertyAddress(Structure):
+    _fields_ = [
+        ("mSelector", c_uint),
+        ("mScope", c_uint),
+        ("mElement", c_uint),
+    ]
+
+
+_MAC_CA = None
+_MAC_CA_CF = None
+
+
+def _mac_coreaudio():
+    global _MAC_CA, _MAC_CA_CF
+    if _MAC_CA is not None and _MAC_CA_CF is not None:
+        return _MAC_CA, _MAC_CA_CF
+    ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ca.AudioObjectGetPropertyDataSize.argtypes = [
+        c_uint,
+        POINTER(_AudioObjectPropertyAddress),
+        c_uint,
+        c_void_p,
+        POINTER(c_uint),
+    ]
+    ca.AudioObjectGetPropertyDataSize.restype = c_int
+    ca.AudioObjectGetPropertyData.argtypes = [
+        c_uint,
+        POINTER(_AudioObjectPropertyAddress),
+        c_uint,
+        c_void_p,
+        POINTER(c_uint),
+        c_void_p,
+    ]
+    ca.AudioObjectGetPropertyData.restype = c_int
+    ca.AudioObjectSetPropertyData.argtypes = [
+        c_uint,
+        POINTER(_AudioObjectPropertyAddress),
+        c_uint,
+        c_void_p,
+        c_uint,
+        c_void_p,
+    ]
+    ca.AudioObjectSetPropertyData.restype = c_int
+    cf.CFStringGetCString.argtypes = [c_void_p, ctypes.c_char_p, ctypes.c_long, c_uint]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [c_void_p]
+    _MAC_CA, _MAC_CA_CF = ca, cf
+    return ca, cf
+
+
+def _mac_coreaudio_list_device_ids() -> list[tuple[int, str, int, int]]:
+    """Return `(device_id, name, out_streams, in_streams)` using CoreAudio directly."""
+    ca, cf = _mac_coreaudio()
+    k_sys = c_uint(1)
+    k_glob = _fourcc("glob")
+    k_out = _fourcc("outp")
+    k_in = _fourcc("inpt")
+    k_devs = _fourcc("dev#")
+    k_name = _fourcc("lnam")
+    k_stm = _fourcc("stm#")
+    addr = _AudioObjectPropertyAddress(k_devs, k_glob, 0)
+    sz = c_uint(0)
+    if ca.AudioObjectGetPropertyDataSize(k_sys, byref(addr), 0, None, byref(sz)) != 0 or sz.value < 4:
+        return []
+    count = sz.value // 4
+    arr = (c_uint * count)()
+    if ca.AudioObjectGetPropertyData(k_sys, byref(addr), 0, None, byref(sz), arr) != 0:
+        return []
+    results: list[tuple[int, str, int, int]] = []
+    for i in range(count):
+        dev_id = int(arr[i])
+        a_name = _AudioObjectPropertyAddress(k_name, k_glob, 0)
+        cfstr = c_void_p(0)
+        nsz = c_uint(ctypes.sizeof(c_void_p))
+        name = ""
+        if ca.AudioObjectGetPropertyData(c_uint(dev_id), byref(a_name), 0, None, byref(nsz), byref(cfstr)) == 0 and cfstr.value:
+            buf = ctypes.create_string_buffer(256)
+            if cf.CFStringGetCString(cfstr, buf, 256, 0x08000100):
+                name = buf.value.decode("utf-8", errors="replace").strip()
+            cf.CFRelease(cfstr)
+        out_sz = c_uint(0)
+        in_sz = c_uint(0)
+        ca.AudioObjectGetPropertyDataSize(c_uint(dev_id), byref(_AudioObjectPropertyAddress(k_stm, k_out, 0)), 0, None, byref(out_sz))
+        ca.AudioObjectGetPropertyDataSize(c_uint(dev_id), byref(_AudioObjectPropertyAddress(k_stm, k_in, 0)), 0, None, byref(in_sz))
+        results.append((dev_id, name, out_sz.value // 4, in_sz.value // 4))
+    return results
+
+
+def _mac_coreaudio_set_default(name: str, is_input: bool = False) -> bool:
+    """Switch the default macOS audio output or input device via CoreAudio directly."""
+    target = str(name or "").strip()
+    if not target:
+        return False
+    try:
+        devices = _mac_coreaudio_list_device_ids()
+    except Exception:
+        return False
+    candidates = [d for d in devices if (d[3] > 0 if is_input else d[2] > 0)]
+    match = next((d for d in candidates if d[1] == target), None)
+    if match is None:
+        match = next((d for d in candidates if d[1].lower() == target.lower()), None)
+    if match is None:
+        return False
+    try:
+        ca, _ = _mac_coreaudio()
+        k_sys = c_uint(1)
+        k_glob = _fourcc("glob")
+        dev_id = c_uint(match[0])
+        sel = _fourcc("dIn ") if is_input else _fourcc("dOut")
+        addr = _AudioObjectPropertyAddress(sel, k_glob, 0)
+        rc = ca.AudioObjectSetPropertyData(k_sys, byref(addr), 0, None, ctypes.sizeof(dev_id), byref(dev_id))
+        if rc != 0:
+            return False
+        if not is_input:
+            # Best-effort match system alert output device too.
+            sys_addr = _AudioObjectPropertyAddress(_fourcc("sOut"), k_glob, 0)
+            ca.AudioObjectSetPropertyData(k_sys, byref(sys_addr), 0, None, ctypes.sizeof(dev_id), byref(dev_id))
+        return True
+    except Exception:
+        return False
+
+
 class AudioBluetoothManager:
     """Manages instant Bluetooth audio Connect/Disconnect, Default Output switching, and Master Volume."""
 
@@ -538,10 +666,13 @@ class AudioBluetoothManager:
     @com_thread
     def set_default_endpoint(self, device_id: str) -> bool:
         if sys.platform == "darwin":
-            if not shutil.which("SwitchAudioSource"):
-                return False
             is_input = device_id.startswith("mac-in:")
             name = device_id.split(":", 1)[1] if ":" in device_id else device_id
+            if _mac_coreaudio_set_default(name, is_input=is_input):
+                self._mac_audio_cache_at = -60.0
+                return True
+            if not shutil.which("SwitchAudioSource"):
+                return False
             cmd = ["SwitchAudioSource", "-t", "input" if is_input else "output", "-s", name]
             try:
                 res = subprocess.run(cmd, capture_output=True, timeout=5)
@@ -604,8 +735,7 @@ class AudioBluetoothManager:
                         None,
                     )
                     if matched is not None:
-                        if shutil.which("SwitchAudioSource"):
-                            self.set_default_endpoint(matched.id)
+                        self.set_default_endpoint(matched.id)
                         return True
                     time.sleep(0.4)
             return True

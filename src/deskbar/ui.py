@@ -399,6 +399,8 @@ class DeskbarWindow(QMainWindow):
         self.setWindowTitle("Deskbar")
         self.setWindowIcon(create_tray_icon())
         self.setWindowFlags(self._window_flags(config.window_pinned))
+        if sys.platform == "darwin" and not preview and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedSize(*self.COMPACT_SIZE)
         self._build_ui()

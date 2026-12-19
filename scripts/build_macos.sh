@@ -2,10 +2,34 @@
 set -euo pipefail
 
 SKIP_DMG=0
-for arg in "$@"; do
-  case "$arg" in
-    --skip-dmg) SKIP_DMG=1 ;;
-    *) echo "Unknown option: $arg" >&2; exit 2 ;;
+SIGN_IDENTITY=""
+NOTARY_PROFILE=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --skip-dmg)
+      SKIP_DMG=1
+      shift
+      ;;
+    --sign)
+      SIGN_IDENTITY="${2:-}"
+      if [[ -z "$SIGN_IDENTITY" ]]; then
+        echo "--sign requires a codesign identity string." >&2
+        exit 2
+      fi
+      shift 2
+      ;;
+    --notarize)
+      NOTARY_PROFILE="${2:-}"
+      if [[ -z "$NOTARY_PROFILE" ]]; then
+        echo "--notarize requires a notarytool keychain profile name." >&2
+        exit 2
+      fi
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
   esac
 done
 
@@ -69,6 +93,20 @@ uv run --no-sync --with pyinstaller \
   --icon "$ICON_ICNS" \
   --add-data "$ICON_ICO:assets" \
   --paths "$ROOT/src" \
+  --exclude-module PySide6.QtWebEngineCore \
+  --exclude-module PySide6.QtWebEngineWidgets \
+  --exclude-module PySide6.QtWebEngineQuick \
+  --exclude-module PySide6.QtPdf \
+  --exclude-module PySide6.QtPdfWidgets \
+  --exclude-module PySide6.Qt3DCore \
+  --exclude-module PySide6.Qt3DRender \
+  --exclude-module PySide6.QtQuick \
+  --exclude-module PySide6.QtQml \
+  --exclude-module PySide6.QtMultimedia \
+  --exclude-module PySide6.QtCharts \
+  --exclude-module PySide6.QtSql \
+  --exclude-module PySide6.QtOpenGLWidgets \
+  --exclude-module PySide6.QtDesigner \
   --distpath "$ROOT/dist" \
   --workpath "$ROOT/build" \
   --specpath "$ROOT/build" \
@@ -93,17 +131,31 @@ set_plist "CFBundleShortVersionString" "string" "$VERSION"
 set_plist "CFBundleVersion" "string" "$VERSION"
 set_plist "NSAppleEventsUsageDescription" "string" "Deskbar uses System Events to toggle macOS Light/Dark mode and update your desktop wallpaper."
 
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "4. Signing Deskbar.app with Developer ID '$SIGN_IDENTITY'..."
+  codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+else
+  echo "4. Applying ad-hoc local signature to Deskbar.app..."
+  codesign --force --deep --sign - "$APP_BUNDLE"
+fi
+codesign --verify --deep --strict "$APP_BUNDLE"
+
 if [[ "$SKIP_DMG" -eq 0 ]]; then
   DMG_PATH="$ROOT/dist/Deskbar-${VERSION}-macOS-${ARCH}.dmg"
   DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/deskbar-dmg.XXXXXX")"
   cp -R "$APP_BUNDLE" "$DMG_STAGE/Deskbar.app"
   ln -s /Applications "$DMG_STAGE/Applications"
   rm -f "$DMG_PATH"
-  echo "4. Creating $DMG_PATH..."
+  echo "5. Creating $DMG_PATH..."
   hdiutil create -volname "Deskbar" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
+  if [[ -n "$NOTARY_PROFILE" ]]; then
+    echo "6. Notarizing and stapling $DMG_PATH..."
+    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG_PATH"
+  fi
   SUMS_PATH="$ROOT/dist/SHA256SUMS-macOS.txt"
   shasum -a 256 "$DMG_PATH" > "$SUMS_PATH"
-  echo "5. Wrote checksums: $SUMS_PATH"
+  echo "7. Wrote checksums: $SUMS_PATH"
 fi
 
 echo "Done: $APP_BUNDLE"

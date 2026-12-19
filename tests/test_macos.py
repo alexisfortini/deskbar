@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from deskbar import audio_bt, display_power, macos_hotkey, network, performance, startup, system_cleaner, theme, wallpaper
+from deskbar import audio_bt, backdrop, display_power, macos_hotkey, network, performance, startup, system_cleaner, theme, wallpaper
 
 ROOT = Path(__file__).resolve().parent.parent / "artifacts" / "test-tmp"
 ROOT.mkdir(parents=True, exist_ok=True)
@@ -382,6 +382,40 @@ class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
             icon = create_tray_icon(awake=True, template=True)
             self.assertFalse(icon.isNull())
             self.assertTrue(icon.isMask())
+
+    def test_macos_coreaudio_switching_without_switchaudiosource(self):
+        mgr = audio_bt.AudioBluetoothManager()
+        with patch.object(sys, "platform", "darwin"):
+            with (
+                patch("deskbar.audio_bt._mac_coreaudio_set_default", return_value=True) as mock_ca,
+                patch("deskbar.audio_bt.shutil.which", return_value=None),
+            ):
+                self.assertTrue(mgr.set_default_endpoint("mac-out:MacBook Pro Speakers"))
+                mock_ca.assert_called_once_with("MacBook Pro Speakers", is_input=False)
+            with (
+                patch("deskbar.audio_bt._mac_coreaudio_set_default", return_value=False),
+                patch("deskbar.audio_bt.shutil.which", return_value="/opt/homebrew/bin/SwitchAudioSource"),
+                patch("deskbar.audio_bt.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")) as mock_run,
+            ):
+                self.assertTrue(mgr.set_default_endpoint("mac-out:External DAC"))
+                self.assertEqual(mock_run.call_args.args[0], ["SwitchAudioSource", "-t", "output", "-s", "External DAC"])
+
+    def test_macos_backdrop_and_vibrancy_stylesheet(self):
+        with patch.object(sys, "platform", "darwin"):
+            css_dark = theme.stylesheet(dark=True)
+            css_light = theme.stylesheet(dark=False)
+            css_hc = theme.stylesheet(dark=True, high_contrast=True)
+            self.assertIn("rgba(11, 13, 18, 0.78)", css_dark)
+            self.assertIn("rgba(242, 244, 247, 0.80)", css_light)
+            self.assertIn("background: #000000;", css_hc)
+            with patch.dict("os.environ", {"QT_QPA_PLATFORM": "offscreen"}):
+                res = backdrop.apply_backdrop(123, dark=True)
+                self.assertFalse(res.enabled)
+                self.assertEqual(res.mode, "dark")
+            fake_res = backdrop.BackdropResult(enabled=True, mode="dark", error="", translucent=True)
+            with patch("deskbar.backdrop._apply_macos_backdrop", return_value=fake_res) as mock_mac:
+                self.assertEqual(backdrop.apply_backdrop(123, dark=True), fake_res)
+                mock_mac.assert_called_once_with(123, dark=True)
 
     def test_cleaner_non_windows_fast_path(self):
         with patch.object(sys, "platform", "darwin"):
