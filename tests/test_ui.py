@@ -787,9 +787,9 @@ class UITests(unittest.TestCase):
         self.assertTrue(pill_buttons[1].isChecked())
         self.window._set_controls_subview("main")
 
-        # 5. WallpaperTile renders in Settings without error
+        # 5. WallpaperTile renders all 6 presets in Settings without error
         self.window._open_page(2)
-        self.assertEqual(len(self.window.wallpaper_buttons), 4)
+        self.assertEqual(len(self.window.wallpaper_buttons), 6)
         self.window.wallpaper_buttons[0].grab()
 
         # 6. First-run onboarding whisper shows when not dismissed and dismisses cleanly
@@ -960,6 +960,67 @@ class UITests(unittest.TestCase):
         self.window.display_mgr.brightness_available = True
         self.window._status_result(((50, False), None, True, None, False, [], [], no_scale), False)
         self.assertTrue(self.window.btn_display_scale.isHidden())
+
+    def test_static_wallpaper_keeps_theme_and_preset_without_opengl(self):
+        self.window._apply_theme(False)
+        self.window._wallpaper("solar_horizon")
+        self.settle()
+        self.window.wallpaper_mgr.generate_and_apply_palette_wallpaper.assert_called_once_with(
+            [], "spectrum", light_mode=True, pre_rendered_image=None,
+        )
+
+    def test_live_wallpaper_toggle_sync_command_palette_and_settings_fit(self):
+        self.window._open_page(2)
+        self.app.processEvents()
+        self.assertEqual(len(self.window.wallpaper_buttons), 6)
+        self.assertEqual([b.label_text for b in self.window.wallpaper_buttons], ["Spectrum", "Aurora", "Eclipse", "Orbit", "Prism", "Starlight"])
+        settings_scroll = self.window.stack.widget(2)
+        self.assertEqual(settings_scroll.verticalScrollBar().maximum(), 0)
+
+        # Toggle Live wallpaper ON (preview mode uses headless logical state)
+        self.window._toggle_wallpaper_live(True)
+        self.assertTrue(self.window.config.wallpaper_live)
+        self.assertTrue(self.window.live_wallpaper.is_running)
+        self.assertTrue(self.window.btn_wallpaper_live.isChecked())
+
+        # With Sync ON, selecting a lighting preset crossfades the live wallpaper to match
+        self.window._toggle_wallpaper_sync(True)
+        self.window._preset(5)  # Starlight
+        self.settle()
+        self.assertEqual(self.window.config.wallpaper_preset, "starlight")
+        self.assertEqual(self.window.live_wallpaper.preset, "starlight")
+
+        # Picking a wallpaper preset while Sync is ON keeps Sync ON and updates lighting too
+        self.window._wallpaper("orbit")
+        self.settle()
+        self.assertEqual(self.window.config.wallpaper_preset, "orbit")
+        self.assertEqual(self.window.live_wallpaper.preset, "orbit")
+        self.assertTrue(self.window.config.wallpaper_sync_lighting)
+        self.assertEqual(self.window.rgb_engine.active_profile.effect, "spectrum_ripple")
+
+        # Turning Sync OFF lets wallpaper change independently without changing lighting
+        self.window._toggle_wallpaper_sync(False)
+        self.window._wallpaper("eclipse")
+        self.settle()
+        self.assertEqual(self.window.config.wallpaper_preset, "eclipse")
+        self.assertEqual(self.window.live_wallpaper.preset, "eclipse")
+        self.assertFalse(self.window.config.wallpaper_sync_lighting)
+        self.assertEqual(self.window.rgb_engine.active_profile.effect, "spectrum_ripple")
+
+        # Command palette exposes all wallpaper controls and 6 presets
+        cmd_titles = [title for title, _ in self.window._command_items()]
+        self.assertIn("Wallpaper · Toggle Live Animation", cmd_titles)
+        self.assertIn("Wallpaper · Toggle Sync with Lighting", cmd_titles)
+        for name in ("Spectrum", "Aurora", "Eclipse", "Orbit", "Prism", "Starlight"):
+            self.assertIn(f"Wallpaper · {name}", cmd_titles)
+
+        # Choosing a custom image stops live wallpaper cleanly
+        self.window.wallpaper_mgr.set_wallpaper_file.return_value = True
+        with patch("deskbar.ui.QFileDialog.getOpenFileName", return_value=("C:/Walls/custom.png", "")):
+            self.window._custom_wallpaper()
+        self.settle()
+        self.assertFalse(self.window.config.wallpaper_live)
+        self.assertFalse(self.window.live_wallpaper.is_running)
 
 
 if __name__ == "__main__":

@@ -177,7 +177,10 @@ class MacOSWallpaperStartupTests(unittest.TestCase):
             venv_bin = Path(tmp) / ".venv" / "bin"
             venv_bin.mkdir(parents=True)
             venv_py = venv_bin / "python"
-            venv_py.symlink_to(real_py)
+            try:
+                venv_py.symlink_to(real_py)
+            except OSError:
+                venv_py.write_text("", encoding="utf-8")
             mgr = startup.StartupManager()
             self.assertFalse(mgr.is_startup_enabled())
             self.assertFalse(mgr.is_boot_light_enabled())

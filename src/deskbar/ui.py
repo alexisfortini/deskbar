@@ -1,4 +1,4 @@
-"""Compact Windows Deskbar flyout following DESIGN.md."""
+"""Compact cross-platform Deskbar flyout following docs/DESIGN.md."""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -77,10 +77,17 @@ from . import __version__
 from .app_identity import apply_window_app_identity, icon_path
 from .backdrop import apply_backdrop
 from .config import RGBProfile
+from .live_wallpaper import LiveWallpaperController
 from .network import NetworkManager
 from .performance import PerformanceMonitor, format_bytes_gb, format_relative_time
 from .presets import PRESETS, PRESET_DESCRIPTIONS, matches_preset
 from .startup import StartupManager
+from .wallpaper_shaders import (
+    WALLPAPER_PRESETS,
+    WALLPAPER_PRESET_LABELS,
+    effect_to_wallpaper_preset,
+    normalize_wallpaper_style,
+)
 from .theme import (
     ACCENT_PRESETS,
     animations_enabled,
@@ -331,6 +338,9 @@ class DeskbarWindow(QMainWindow):
         self.startup_mgr = startup_mgr or StartupManager()
         self.perf_mgr = perf_mgr or PerformanceMonitor()
         self.preview = preview
+        self.live_wallpaper = LiveWallpaperController(
+            self, preview=preview, lighting_clock=self._wallpaper_lighting_time,
+        )
         self._backdrop = None
         self._backdrop_pending = False
         self._identity_hwnd = None
@@ -465,10 +475,13 @@ class DeskbarWindow(QMainWindow):
         if config.last_error:
             self._notice(config.last_error, True)
         self._sync_awake_state()
+        self._sync_wallpaper_ui()
         QTimer.singleShot(0, self._poll)
         if not preview:
             QTimer.singleShot(0, self._ensure_startup_hooks)
             QTimer.singleShot(200, self._warm_background_tabs)
+            if getattr(config, "wallpaper_live", False):
+                QTimer.singleShot(250, self._restore_live_wallpaper)
             self._sync_timers()
 
     def _window_flags(self, pinned: bool):
@@ -1186,10 +1199,10 @@ class DeskbarWindow(QMainWindow):
         lay.addStretch()
 
     def _build_settings(self):
-        lay = self._scroll_page(margins=(12, 10, 12, 10), spacing=10)
+        lay = self._scroll_page(margins=(12, 8, 12, 8), spacing=8)
 
         # General card
-        gen_card, gen_lay = self._card(margins=(12, 8, 12, 8), spacing=0)
+        gen_card, gen_lay = self._card(margins=(12, 7, 12, 7), spacing=0)
         gen_lay.addWidget(label("General", "section"))
 
         is_mac = sys.platform == "darwin"
@@ -1249,32 +1262,54 @@ class DeskbarWindow(QMainWindow):
         gen_lay.addLayout(accent_row)
         lay.addWidget(gen_card)
 
-        # Wallpaper card
-        wall_card, wall_lay = self._card(margins=(12, 8, 12, 10), spacing=5)
+        # Wallpaper card (2x3 shader presets + Live toggle + Sync with Lighting)
+        wall_card, wall_lay = self._card(margins=(12, 7, 12, 8), spacing=5)
         wall_head = QHBoxLayout()
-        wall_head.setSpacing(8)
+        wall_head.setSpacing(6)
         wall_head.addWidget(label("Wallpaper", "section"))
         wall_head.addStretch()
-        self.btn_custom_wallpaper = self._button("Choose image…", self._custom_wallpaper, role="cardAction", tip="Set a custom wallpaper image")
+        self.btn_wallpaper_sync = self._button(
+            "Sync",
+            self._toggle_wallpaper_sync,
+            checkable=True,
+            role="chipToggle",
+            tip="Keep wallpaper and lighting presets synced together",
+        )
+        self.btn_wallpaper_sync.setFixedHeight(20)
+        self.btn_wallpaper_sync.setChecked(bool(getattr(self.config, "wallpaper_sync_lighting", True)))
+        wall_head.addWidget(self.btn_wallpaper_sync)
+
+        live_lbl = label("Live", "muted")
+        wall_head.addWidget(live_lbl)
+        self.btn_wallpaper_live = ToggleSwitch(accent=self._accent)
+        self.btn_wallpaper_live.setChecked(bool(getattr(self.config, "wallpaper_live", False)))
+        self.btn_wallpaper_live.setAccessibleName("Live wallpaper")
+        self.btn_wallpaper_live.setToolTip("Animate wallpaper slowly behind desktop icons (auto-pauses when covered)")
+        self.btn_wallpaper_live.clicked.connect(self._toggle_wallpaper_live)
+        wall_head.addWidget(self.btn_wallpaper_live)
+
+        self.btn_custom_wallpaper = self._button("Image…", self._custom_wallpaper, role="cardAction", tip="Set a custom static wallpaper image")
         self.btn_custom_wallpaper.setFixedHeight(20)
         wall_head.addWidget(self.btn_custom_wallpaper)
         wall_lay.addLayout(wall_head)
 
-        wall_row = QHBoxLayout()
-        wall_row.setSpacing(6)
+        wall_grid = QGridLayout()
+        wall_grid.setContentsMargins(0, 0, 0, 0)
+        wall_grid.setHorizontalSpacing(5)
+        wall_grid.setVerticalSpacing(4)
         self.wallpaper_buttons = []
-        pal = self.rgb_engine.active_profile.colors if self.rgb_engine.active_profile.colors else None
-        for name, style in (("Aurora", "aurora_mesh"), ("Horizon", "solar_horizon"), ("Grid", "cyber_grid"), ("Rings", "prism_rings")):
-            w_btn = WallpaperTile(name, style, palette=pal, dark=True, accent=self._accent)
-            w_btn.setFixedHeight(32)
-            w_btn.clicked.connect(lambda checked=False, s=style: self._wallpaper(s))
+        for idx, (slug, title, _eff) in enumerate(WALLPAPER_PRESETS):
+            w_btn = WallpaperTile(title, slug, dark=True, accent=self._accent)
+            w_btn.setFixedHeight(24)
+            w_btn.clicked.connect(lambda checked=False, s=slug: self._wallpaper(s))
             self.wallpaper_buttons.append(w_btn)
-            wall_row.addWidget(w_btn, 1)
-        wall_lay.addLayout(wall_row)
+            wall_grid.addWidget(w_btn, idx // 3, idx % 3)
+            wall_grid.setColumnStretch(idx % 3, 1)
+        wall_lay.addLayout(wall_grid)
         lay.addWidget(wall_card)
 
         # Lighting apps card
-        self.lighting_apps_section, app_lay = self._card(margins=(12, 8, 12, 8), spacing=0)
+        self.lighting_apps_section, app_lay = self._card(margins=(12, 7, 12, 7), spacing=0)
         app_head = QHBoxLayout()
         app_head.setSpacing(8)
         app_head.addWidget(label("Lighting apps", "section"))
@@ -1594,6 +1629,10 @@ class DeskbarWindow(QMainWindow):
         if self.btn_awake.isChecked():
             items.append(("Display · Turn off Keep Awake", lambda: self._set_awake(False)))
         items.append((f"Display · Switch to {'Light' if self._dark else 'Dark'} mode", self._toggle_windows_theme))
+        items.append(("Wallpaper · Toggle Live Animation", lambda: self._toggle_wallpaper_live(not bool(getattr(self.config, "wallpaper_live", False)))))
+        items.append(("Wallpaper · Toggle Sync with Lighting", lambda: self._toggle_wallpaper_sync(not bool(getattr(self.config, "wallpaper_sync_lighting", True)))))
+        for slug, title, _eff in WALLPAPER_PRESETS:
+            items.append((f"Wallpaper · {title}", lambda s=slug: self._wallpaper(s)))
         for kind in ("Automatic", "Ethernet", "Wi-Fi"):
             items.append((f"Network · Prefer {kind}", lambda k=kind: self._prefer_network(k)))
         if self._last_perf_snapshot is not None:
@@ -1931,7 +1970,10 @@ class DeskbarWindow(QMainWindow):
             )
 
     def _trim_idle_memory(self):
-        if self._closing or self.preview or (self.isVisible() and not self.isMinimized()):
+        # The wallpaper still needs its frame buffers while the flyout is hidden.
+        if self._closing or self.preview or self.live_wallpaper.is_running:
+            return
+        if self.isVisible() and not self.isMinimized():
             return
 
         def work():
@@ -1998,14 +2040,20 @@ class DeskbarWindow(QMainWindow):
             elif msg == _WM_POWERBROADCAST and not self.preview and not self._closing:
                 if native.wParam == _PBT_APMSUSPEND:
                     self.rgb_engine.suspend_for_power()
+                    self.live_wallpaper.set_system_paused(True)
                 elif native.wParam in (_PBT_APMRESUMESUSPEND, _PBT_APMRESUMEAUTOMATIC):
                     QTimer.singleShot(1200, self.rgb_engine.resume_from_power)
                     QTimer.singleShot(4500, self.rgb_engine.nudge_sync)
+                    self.live_wallpaper.set_system_paused(False)
+                    QTimer.singleShot(600, self.live_wallpaper.reattach)
             elif msg == _WM_WTSSESSION_CHANGE and not self.preview and not self._closing:
                 if native.wParam == _WTS_SESSION_LOCK:
                     self.rgb_engine.on_session_lock()
+                    self.live_wallpaper.set_system_paused(True)
                 elif native.wParam == _WTS_SESSION_UNLOCK:
                     QTimer.singleShot(400, self.rgb_engine.on_session_unlock)
+                    self.live_wallpaper.set_system_paused(False)
+                    QTimer.singleShot(600, self.live_wallpaper.reattach)
             elif msg == _WM_DEVICECHANGE and native.wParam == _DBT_DEVNODES_CHANGED and not self.preview and not self._closing:
                 self.rgb_engine.nudge_sync()
         return super().nativeEvent(event_type, message)
@@ -2450,7 +2498,7 @@ class DeskbarWindow(QMainWindow):
         self.accent_picker.dark = dark
         self.accent_picker.high_contrast = hc
         self.accent_picker.set_selected(accent_name)
-        for sw in (self.detail_rgb_toggle, self.btn_startup, self.btn_boot_light, self.btn_pin, self.btn_hotkey):
+        for sw in (self.detail_rgb_toggle, self.btn_startup, self.btn_boot_light, self.btn_pin, self.btn_hotkey, self.btn_wallpaper_live):
             sw.dark = dark
             sw.accent = accent_name
             sw.high_contrast = hc
@@ -2507,6 +2555,8 @@ class DeskbarWindow(QMainWindow):
             self._onboarding_shadow.setColor(QColor(0, 0, 0, 120) if dark else QColor(17, 24, 39, 36))
         self._refresh_icons()
         self._update_tray_badge()
+        if hasattr(self, "live_wallpaper") and self.live_wallpaper.is_running:
+            self.live_wallpaper.set_light_mode(not dark, animate=True)
         for w in (self.tab_bar, self.net_segmented, self.accent_picker, self.combo_output, self.traffic_chart, self.root):
             w.update()
         self._queue_backdrop()
@@ -2551,12 +2601,18 @@ class DeskbarWindow(QMainWindow):
             col = kb[2][0] if (kb and kb[2]) else (fans[0] if fans else (mouse[0] if mouse else None))
             return col, None
 
-        if effect == "spectrum_orbit":
+        if effect in ("spectrum_eclipse", "spectrum_orbit"):
             if msi_on and len(fans) >= 10:
                 return None, tuple(fans[0:10])
             if mouse_on and len(mouse) >= 13:
                 return None, tuple(mouse[1:13])
             if len(kb) >= 5 and all(len(r) >= 16 for r in kb):
+                if effect == "spectrum_eclipse":
+                    # Sample counterclockwise from the top, like the fan and mouse.
+                    return None, (
+                        kb[0][7], kb[0][0], kb[2][0], kb[4][0],
+                        kb[4][7], kb[4][15], kb[2][15], kb[0][15],
+                    )
                 return None, (kb[0][2], kb[0][7], kb[0][13], kb[2][15], kb[4][13], kb[4][7], kb[4][2], kb[2][0])
             if len(fans) >= 10:
                 return None, tuple(fans[0:10])
@@ -3795,7 +3851,7 @@ class DeskbarWindow(QMainWindow):
         self.rgb_engine.update_profile(brightness=val)
         self._save_timer.start()
 
-    def _preset(self, index):
+    def _preset(self, index, *, _from_wallpaper: bool = False):
         preset = PRESETS[index]
         # Optimistic immediate UI update — never lock buttons while USB syncs.
         self.detail_rgb_toggle.setChecked(True)
@@ -3824,6 +3880,13 @@ class DeskbarWindow(QMainWindow):
             done=lambda r, f: self._sync_lighting(),
             coalesce=True,
         )
+        if not _from_wallpaper and getattr(self.config, "wallpaper_live", False) and getattr(self.config, "wallpaper_sync_lighting", True):
+            wp_slug = effect_to_wallpaper_preset(preset.effect, fallback=getattr(self.config, "wallpaper_preset", "aurora"))
+            self.config.wallpaper_preset = wp_slug
+            self.live_wallpaper.set_tint(None)
+            self.live_wallpaper.set_preset(wp_slug, animate=True)
+            self._sync_wallpaper_ui()
+            self._save_timer.start()
 
     def _lighting_color_menu(self, anchor: QPushButton, pos: QPoint):
         menu = QMenu(anchor)
@@ -3887,6 +3950,8 @@ class DeskbarWindow(QMainWindow):
             return self.rgb_engine.set_rgb_enabled(True)
 
         self._run("lighting", apply, done=lambda res, fail: self._sync_lighting(), coalesce=True)
+        if getattr(self.config, "wallpaper_live", False) and getattr(self.config, "wallpaper_sync_lighting", True):
+            self.live_wallpaper.set_tint((r, g, b))
         self._save_timer.start()
 
     def _toggle_rgb(self, enabled):
@@ -4493,6 +4558,110 @@ class DeskbarWindow(QMainWindow):
             done=done,
         )
 
+    def _sync_wallpaper_ui(self):
+        if not hasattr(self, "wallpaper_buttons"):
+            return
+        try:
+            active_slug = normalize_wallpaper_style(getattr(self.config, "wallpaper_preset", "aurora"))
+        except ValueError:
+            active_slug = "aurora"
+        live_on = bool(getattr(self.config, "wallpaper_live", False))
+        sync_on = bool(getattr(self.config, "wallpaper_sync_lighting", True))
+        if hasattr(self, "btn_wallpaper_live"):
+            self.btn_wallpaper_live.blockSignals(True)
+            self.btn_wallpaper_live.setChecked(live_on)
+            self.btn_wallpaper_live.blockSignals(False)
+        if hasattr(self, "btn_wallpaper_sync"):
+            self.btn_wallpaper_sync.blockSignals(True)
+            self.btn_wallpaper_sync.setChecked(sync_on)
+            self.btn_wallpaper_sync.blockSignals(False)
+        for btn in self.wallpaper_buttons:
+            is_active = btn.style_name == active_slug
+            btn.blockSignals(True)
+            btn.setChecked(is_active)
+            btn.blockSignals(False)
+            btn.set_live_indicator(live_on and is_active)
+
+    def _wallpaper_lighting_time(self) -> float | None:
+        return self.rgb_engine.elapsed if self.config.wallpaper_sync_lighting else None
+
+    def _active_wallpaper_tint(self):
+        prof = getattr(self.rgb_engine, "active_profile", None)
+        if prof is not None and getattr(prof, "effect", "") == "static_gradient" and getattr(prof, "colors", None):
+            return tuple(prof.colors[0])
+        return None
+
+    def _restore_live_wallpaper(self):
+        if self._closing or self.preview or not getattr(self.config, "wallpaper_live", False):
+            return
+        if getattr(self.config, "wallpaper_sync_lighting", True):
+            prof = getattr(self.rgb_engine, "active_profile", None)
+            slug = effect_to_wallpaper_preset(getattr(prof, "effect", ""), fallback=getattr(self.config, "wallpaper_preset", "aurora"))
+            tint = self._active_wallpaper_tint()
+        else:
+            slug = normalize_wallpaper_style(getattr(self.config, "wallpaper_preset", "aurora"))
+            tint = None
+        ok = self.live_wallpaper.start(
+            slug,
+            light_mode=not bool(self._dark),
+            tint_rgb=tint,
+            own_hwnds={int(self.winId())},
+        )
+        if not ok:
+            self.config.wallpaper_live = False
+        self._sync_wallpaper_ui()
+
+    def _toggle_wallpaper_live(self, checked: bool):
+        enabled = bool(checked)
+        if enabled:
+            if getattr(self.config, "wallpaper_sync_lighting", True):
+                prof = getattr(self.rgb_engine, "active_profile", None)
+                slug = effect_to_wallpaper_preset(getattr(prof, "effect", ""), fallback=getattr(self.config, "wallpaper_preset", "aurora"))
+                tint = self._active_wallpaper_tint()
+            else:
+                try:
+                    slug = normalize_wallpaper_style(getattr(self.config, "wallpaper_preset", "aurora"))
+                except ValueError:
+                    slug = "aurora"
+                tint = None
+            own_hwnds = {int(self.winId())} if (not self.preview and sys.platform == "win32") else set()
+            ok = self.live_wallpaper.start(
+                slug,
+                light_mode=not bool(self._dark),
+                tint_rgb=tint,
+                own_hwnds=own_hwnds,
+            )
+            if not ok:
+                self.config.wallpaper_live = False
+                self._sync_wallpaper_ui()
+                self._notice("Live wallpaper requires hardware OpenGL and desktop access.", True)
+                return
+            self.config.wallpaper_live = True
+            self.config.wallpaper_preset = slug
+            self._sync_wallpaper_ui()
+            self._save_timer.start()
+            self._toast("Live wallpaper enabled", kind="success")
+        else:
+            self.live_wallpaper.stop()
+            self.config.wallpaper_live = False
+            self._sync_wallpaper_ui()
+            self._save_timer.start()
+            self._toast("Live wallpaper paused", kind="info")
+
+    def _toggle_wallpaper_sync(self, checked: bool):
+        enabled = bool(checked)
+        self.config.wallpaper_sync_lighting = enabled
+        if enabled and getattr(self.config, "wallpaper_live", False):
+            prof = getattr(self.rgb_engine, "active_profile", None)
+            slug = effect_to_wallpaper_preset(getattr(prof, "effect", ""), fallback=getattr(self.config, "wallpaper_preset", "aurora"))
+            self.config.wallpaper_preset = slug
+            self.live_wallpaper.set_tint(self._active_wallpaper_tint())
+            self.live_wallpaper.set_preset(slug, animate=True)
+        elif not enabled and self.live_wallpaper.is_running:
+            self.live_wallpaper.set_tint(None)
+        self._sync_wallpaper_ui()
+        self._save_timer.start()
+
     def _undo_wallpaper(self, prev_path: str):
         if not prev_path:
             return
@@ -4505,14 +4674,46 @@ class DeskbarWindow(QMainWindow):
         )
 
     def _wallpaper(self, style):
-        colors = list(self.rgb_engine.active_profile.colors)
+        try:
+            slug = normalize_wallpaper_style(style)
+        except ValueError:
+            self._notice("Unknown wallpaper style.", True)
+            return
+        label_name = WALLPAPER_PRESET_LABELS.get(slug, "Deskbar")
+        self.config.wallpaper_preset = slug
+
+        if getattr(self.config, "wallpaper_live", False):
+            self.live_wallpaper.set_tint(None)
+            self.live_wallpaper.set_preset(slug, animate=True)
+            if getattr(self.config, "wallpaper_sync_lighting", True):
+                match_idx = next((i for i, p in enumerate(PRESETS) if effect_to_wallpaper_preset(p.effect) == slug), None)
+                if match_idx is not None and (self.lighting_section.isVisible() or getattr(self.rgb_engine, "has_lighting_hardware", False)):
+                    cur_prof = getattr(self.rgb_engine, "active_profile", None)
+                    if cur_prof is None or not matches_preset(cur_prof, PRESETS[match_idx]):
+                        self._preset(match_idx, _from_wallpaper=True)
+            self._sync_wallpaper_ui()
+            self._save_timer.start()
+            self._toast(f"{label_name} live wallpaper active", kind="success")
+            return
+
+        if getattr(self.config, "wallpaper_sync_lighting", True):
+            match_idx = next((i for i, p in enumerate(PRESETS) if effect_to_wallpaper_preset(p.effect) == slug), None)
+            if match_idx is not None and (self.lighting_section.isVisible() or getattr(self.rgb_engine, "has_lighting_hardware", False)):
+                cur_prof = getattr(self.rgb_engine, "active_profile", None)
+                if cur_prof is None or not matches_preset(cur_prof, PRESETS[match_idx]):
+                    self._preset(match_idx, _from_wallpaper=True)
+
+        self._sync_wallpaper_ui()
+        self._save_timer.start()
         prev_wp = self.wallpaper_mgr.get_current_wallpaper() if hasattr(self.wallpaper_mgr, "get_current_wallpaper") else ""
-        label_name = {
-            "aurora_mesh": "Aurora",
-            "solar_horizon": "Horizon",
-            "cyber_grid": "Grid",
-            "prism_rings": "Rings",
-        }.get(style, "Deskbar")
+        dark_now = bool(self._dark)
+        gpu_img = self.live_wallpaper.render_static_4k(slug, light_mode=not dark_now)
+
+        def generate():
+            # A preset selection uses its own art direction on either renderer.
+            return self.wallpaper_mgr.generate_and_apply_palette_wallpaper(
+                [], slug, light_mode=not dark_now, pre_rendered_image=gpu_img,
+            )
 
         def done(result, failed):
             if failed:
@@ -4523,7 +4724,7 @@ class DeskbarWindow(QMainWindow):
 
         self._run(
             "wallpaper",
-            lambda: self.wallpaper_mgr.generate_and_apply_palette_wallpaper(colors, style),
+            generate,
             controls=tuple(getattr(self, "wallpaper_buttons", ())),
             done=done,
         )
@@ -4535,6 +4736,11 @@ class DeskbarWindow(QMainWindow):
         finally:
             self._in_modal = False
         if path:
+            if getattr(self.config, "wallpaper_live", False):
+                self.live_wallpaper.stop()
+                self.config.wallpaper_live = False
+                self._sync_wallpaper_ui()
+                self._save_timer.start()
             prev_wp = self.wallpaper_mgr.get_current_wallpaper() if hasattr(self.wallpaper_mgr, "get_current_wallpaper") else ""
 
             def done(result, failed):
@@ -4923,6 +5129,11 @@ class DeskbarWindow(QMainWindow):
         ):
             timer.stop()
         self._unregister_native_hooks()
+        if hasattr(self, "live_wallpaper"):
+            try:
+                self.live_wallpaper.cleanup()
+            except Exception:
+                pass
         self.tray.hide()
         if hasattr(self.perf_mgr, "close"):
             try:

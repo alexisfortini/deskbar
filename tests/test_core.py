@@ -68,6 +68,24 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.profiles[0].colors[0], (1,2,3))
         self.assertFalse(cfg.rgb_enabled)
 
+    def test_wave_wallpaper_migrates_without_changing_saved_lighting(self):
+        original = json.dumps({
+            "wallpaper_preset": "wave",
+            "profiles": [{
+                "name": "My Wave", "effect": "spectrum_wave", "speed": 0.17,
+                "colors": [[30, 80, 150], [230, 100, 40]],
+            }],
+        })
+        self.path.write_text(original)
+        cfg = AppConfig.load()
+        self.assertEqual(cfg.wallpaper_preset, "eclipse")
+        profile = cfg.profiles[0]
+        self.assertEqual(profile.effect, "spectrum_wave")
+        self.assertEqual(profile.speed, 0.17)
+        self.assertEqual(self.path.read_text(), original)
+        engine = RGBEngine(cfg)
+        self.assertNotEqual(engine.compute_frame(0, profile), engine.compute_frame(1, profile))
+
     def test_malformed_fields_are_bounded_without_discarding_profile(self):
         self.path.write_text(json.dumps({"fan_led_count": 999999, "rgb_enabled": "false",
             "profiles": [{"name": "Mine", "colors": [[999,-5,80]], "brightness": -1, "speed": "NaN", "spread": "bad", "effect": "unknown"}]}))
@@ -537,7 +555,7 @@ class RGBTests(unittest.TestCase):
 
     def test_five_new_full_spectrum_presets_are_distinct_calm_and_round_trip(self):
         # 1. Exact order and untouched PRESETS[0] ("Spectrum").
-        self.assertEqual([p.name for p in PRESETS], ["Spectrum", "Aurora", "Wave", "Ripple", "Prism", "Starlight"])
+        self.assertEqual([p.name for p in PRESETS], ["Spectrum", "Aurora", "Eclipse", "Ripple", "Prism", "Starlight"])
         self.assertEqual(PRESETS[0].effect, "spectrum_cycle")
         self.assertEqual(PRESETS[0].speed, 0.06)
         self.assertEqual(PRESETS[0].spread, 0)
@@ -564,7 +582,7 @@ class RGBTests(unittest.TestCase):
             fan_frames_at_t42[preset.name] = fans
             kb_floor = min(max(rgb) for rgb in sum(kb, []))
             self.assertGreaterEqual(kb_floor, 50, f"{preset.name} keyboard keys should stay legible ({kb_floor})")
-            if preset.name in {"Ripple", "Wave", "Prism", "Starlight"}:
+            if preset.name in {"Ripple", "Eclipse", "Prism", "Starlight"}:
                 self.assertGreaterEqual(kb_floor, 65, f"{preset.name} keyboard floor should be >= 65 ({kb_floor})")
 
             if idx == 0:
@@ -608,7 +626,7 @@ class RGBTests(unittest.TestCase):
             fan_gaps = [fan_hues[i + 1] - fan_hues[i] for i in range(len(fan_hues) - 1)] + [1.0 - fan_hues[-1] + fan_hues[0]]
             self.assertGreaterEqual(1.0 - max(fan_gaps), 0.08, f"{preset.name} fans look monochrome")
 
-            # Harmonious multi-tone desk palette for Aurora/Wave/Ripple/Prism vs simultaneous multi-color for Starlight.
+            # Harmonious multi-tone desk palette for Aurora/Eclipse/Ripple/Prism vs simultaneous multi-color for Starlight.
             hues = sorted(
                 colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)[0]
                 for r, g, b in (fans + sum(kb, []) + mouse)
@@ -660,9 +678,9 @@ class RGBTests(unittest.TestCase):
         # 4. All 6 presets look distinct on the fans at the same timestamp.
         self.assertEqual(len({tuple(v) for v in fan_frames_at_t42.values()}), 6)
 
-        # 5. Preset-specific hardware-aware checks (matching Spectrum, Aurora, Wave, Ripple, Prism, Starlight order).
-        wave_f, _, _ = self.engine.compute_frame(3.5, PRESETS[2])
-        self.assertNotEqual(wave_f[:10], wave_f[10:20])
+        # 5. Preset-specific hardware-aware checks.
+        eclipse_f, _, _ = self.engine.compute_frame(3.5, PRESETS[2])
+        self.assertNotEqual(eclipse_f[:10], eclipse_f[10:20])
 
         _, ripple_kb, _ = self.engine.compute_frame(3.5, PRESETS[3])
         self.assertEqual(ripple_kb[0][0], ripple_kb[0][15])

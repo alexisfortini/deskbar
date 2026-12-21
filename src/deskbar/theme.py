@@ -635,6 +635,25 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: {t['subtle']};
             color: {t['muted']};
         }}
+        QPushButton[role="chipToggle"] {{
+            background: {t['subtle']};
+            border: 1px solid {t['border']};
+            border-radius: 6px;
+            padding: 0px 8px;
+            font-size: 11px;
+            font-weight: 500;
+            color: {t['muted']};
+        }}
+        QPushButton[role="chipToggle"]:hover {{
+            background: {t['hover']};
+            color: {t['text']};
+        }}
+        QPushButton[role="chipToggle"]:checked {{
+            background: {t['accent_soft']};
+            border: 1px solid {t['accent']};
+            color: {t['text']};
+            font-weight: 600;
+        }}
         QPushButton[role="ghost"], QPushButton[role="dangerGhost"] {{
             background: transparent;
             border: 1px solid transparent;

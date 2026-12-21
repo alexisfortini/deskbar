@@ -10,6 +10,8 @@ from PySide6.QtGui import QColor, QConicalGradient, QFont, QFontMetrics, QIcon, 
 from PySide6.QtWidgets import QAbstractButton, QComboBox, QHBoxLayout, QProgressBar, QPushButton, QSlider, QStyle, QStyleOptionSlider, QWidget
 
 from .theme import ACCENT_PRESETS, animations_enabled, tokens
+from .wallpaper import paint_wallpaper
+from .wallpaper_shaders import normalize_wallpaper_style
 
 
 def project_momentum(velocity_per_sec: float, deceleration_rate: float = 0.996) -> float:
@@ -536,24 +538,34 @@ class PresetTile(QPushButton):
 
 
 class WallpaperTile(QPushButton):
-    """Compact miniature visual preview card for generated procedural wallpapers."""
+    """Compact miniature visual preview card for the 6 shader wallpaper presets."""
 
     def __init__(self, label_text: str, style: str, palette=None, parent=None, dark: bool = True, accent: str = "blue"):
         super().__init__("", parent)
         self.label_text = label_text
-        self.style_name = style
-        self.palette = list(palette or [(0, 240, 255), (150, 60, 255), (255, 60, 140)])
+        self.style_name = normalize_wallpaper_style(style)
+        self._palette = list(palette or ())
+        self._preview_key = None
+        self._preview = QPixmap()
         self.dark = dark
         self.accent = accent
         self.high_contrast = False
+        self._live_active = False
         self._hover = 0.0
         self._hover_spring = SpringValue(0.0, response=0.12, parent=self, epsilon=0.01)
         self._hover_spring.value_changed.connect(self._on_hover)
-        self.setFixedHeight(42)
+        self.setCheckable(True)
+        self.setFixedHeight(24)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName(f"{label_text} wallpaper")
-        self.setToolTip(f"Apply {label_text} 4K wallpaper synced to lighting palette")
+        self.setToolTip(f"Apply {label_text} wallpaper")
+
+    def set_live_indicator(self, active: bool) -> None:
+        val = bool(active)
+        if val != self._live_active:
+            self._live_active = val
+            self.update()
 
     def _on_hover(self, value: float):
         self._hover = max(0.0, min(1.0, float(value)))
@@ -573,97 +585,61 @@ class WallpaperTile(QPushButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         clip = QPainterPath()
-        clip.addRoundedRect(rect, 8.0, 8.0)
+        clip.addRoundedRect(rect, 7.0, 7.0)
         p.save()
         p.setClipPath(clip)
 
-        p.fillRect(rect, QColor("#090C14"))
-        c1 = QColor(*self.palette[0])
-        c2 = QColor(*self.palette[1 % len(self.palette)])
-        c3 = QColor(*self.palette[-1])
+        # Share the software artwork, without initializing OpenGL on the Settings page.
+        # Cache the miniature so hovering and selection only repaint its overlays.
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), dpr, self.dark)
+        if key != self._preview_key:
+            self._preview = QPixmap(self.size() * dpr)
+            self._preview.setDevicePixelRatio(dpr)
+            self._preview.fill(Qt.GlobalColor.transparent)
+            with QPainter(self._preview) as preview:
+                paint_wallpaper(preview, self.width(), self.height(), self.style_name,
+                                self._palette, light_mode=not self.dark)
+            self._preview_key = key
+        p.drawPixmap(0, 0, self._preview)
 
-        if self.style_name == "aurora_mesh":
-            g1 = QRadialGradient(QPointF(rect.left() + rect.width() * 0.25, rect.top() + rect.height() * 0.35), rect.width() * 0.6)
-            col1 = QColor(c1); col1.setAlpha(155)
-            g1.setColorAt(0.0, col1); g1.setColorAt(1.0, QColor(0, 0, 0, 0))
-            p.fillRect(rect, g1)
-            g2 = QRadialGradient(QPointF(rect.left() + rect.width() * 0.72, rect.top() + rect.height() * 0.45), rect.width() * 0.58)
-            col2 = QColor(c2); col2.setAlpha(150)
-            g2.setColorAt(0.0, col2); g2.setColorAt(1.0, QColor(0, 0, 0, 0))
-            p.fillRect(rect, g2)
-            ribbon = QPainterPath()
-            ribbon.moveTo(rect.left(), rect.top() + rect.height() * 0.62)
-            ribbon.cubicTo(
-                rect.left() + rect.width() * 0.35, rect.top() + rect.height() * 0.12,
-                rect.left() + rect.width() * 0.65, rect.top() + rect.height() * 0.80,
-                rect.right(), rect.top() + rect.height() * 0.25,
-            )
-            rcol = QColor(c3); rcol.setAlpha(140)
-            p.setPen(QPen(rcol, 2.2))
-            p.drawPath(ribbon)
-        elif self.style_name == "solar_horizon":
-            hy = rect.top() + rect.height() * 0.38
-            sun = QRadialGradient(QPointF(rect.center().x(), hy), rect.height() * 0.42)
-            sc1 = QColor(255, 196, 108, 220)
-            sc2 = QColor(c3); sc2.setAlpha(185)
-            sun.setColorAt(0.0, sc1); sun.setColorAt(0.55, sc2); sun.setColorAt(1.0, QColor(0, 0, 0, 0))
-            p.fillRect(rect, sun)
-            p.fillRect(QRectF(rect.left(), hy, rect.width(), rect.bottom() - hy), QColor("#0B101B"))
-            glow_line = QColor(c1); glow_line.setAlpha(200)
-            p.setPen(QPen(glow_line, 1.3))
-            p.drawLine(QPointF(rect.left(), hy), QPointF(rect.right(), hy))
-        elif self.style_name == "cyber_grid":
-            hy = rect.top() + rect.height() * 0.38
-            sky = QLinearGradient(rect.left(), rect.top(), rect.right(), hy)
-            sc1 = QColor(c2); sc1.setAlpha(105)
-            sc2 = QColor(c1); sc2.setAlpha(110)
-            sky.setColorAt(0.0, sc1); sky.setColorAt(1.0, sc2)
-            p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), hy - rect.top()), sky)
-            grid_col = QColor(c1); grid_col.setAlpha(115)
-            p.setPen(QPen(grid_col, 0.85))
-            p.drawLine(QPointF(rect.left(), hy), QPointF(rect.right(), hy))
-            cx = rect.center().x()
-            for dx in (-26, -13, 0, 13, 26):
-                p.drawLine(QPointF(cx, hy), QPointF(cx + dx * 1.9, rect.bottom()))
-            for row_t in (0.28, 0.58, 0.85):
-                y = hy + row_t * (rect.bottom() - hy)
-                p.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-        else:  # prism_rings
-            bg = QLinearGradient(rect.topLeft(), rect.bottomRight())
-            b1 = QColor(c2); b1.setAlpha(90)
-            b2 = QColor(c1); b2.setAlpha(70)
-            bg.setColorAt(0.0, b1); bg.setColorAt(1.0, b2)
-            p.fillRect(rect, bg)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            ring_center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.36)
-            for r_fac, col in ((0.13, c1), (0.23, c2), (0.33, c3)):
-                rc = QColor(col); rc.setAlpha(175)
-                p.setPen(QPen(rc, 1.2))
-                p.drawEllipse(ring_center, rect.height() * r_fac, rect.height() * r_fac)
-
-        scrim = QLinearGradient(0.0, rect.top() + rect.height() * 0.34, 0.0, rect.bottom())
-        scrim.setColorAt(0.0, QColor(0, 0, 0, 0))
-        scrim.setColorAt(1.0, QColor(6, 8, 13, 240))
-        p.fillRect(rect, scrim)
+        scrim_col = QColor(6, 8, 14, 108) if self.dark else QColor(255, 255, 255, 118)
+        p.fillRect(rect, scrim_col)
         if self._hover > 0.01 or self.isDown():
-            lift = QColor(255, 255, 255, 28 if self.isDown() else int(round(18 * self._hover)))
+            lift_rgb = 255 if self.dark else 0
+            lift = QColor(lift_rgb, lift_rgb, lift_rgb, 30 if self.isDown() else int(round(20 * self._hover)))
             p.fillRect(rect, lift)
 
         font = p.font()
         font.setPixelSize(11)
         font.setWeight(font.Weight.DemiBold)
         p.setFont(font)
-        text_rect = rect.adjusted(0, 0, 0, -4)
-        p.setPen(QColor(0, 0, 0, 180))
-        p.drawText(text_rect.translated(0, 1), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self.label_text)
-        p.setPen(QColor("#F4F5F7"))
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, self.label_text)
+        if self.dark:
+            p.setPen(QColor(0, 0, 0, 175))
+            p.drawText(rect.translated(0, 0.8), Qt.AlignmentFlag.AlignCenter, self.label_text)
+            p.setPen(QColor("#F4F5F7"))
+        else:
+            p.setPen(QColor(255, 255, 255, 170))
+            p.drawText(rect.translated(0, 0.6), Qt.AlignmentFlag.AlignCenter, self.label_text)
+            p.setPen(QColor("#111827"))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.label_text)
+
+        if self._live_active and self.isChecked():
+            dot_c = _token_color(t["accent"])
+            p.setPen(QPen(QColor(255, 255, 255, 210), 0.7))
+            p.setBrush(dot_c)
+            p.drawEllipse(QPointF(rect.right() - 7.5, rect.center().y()), 2.6, 2.6)
         p.restore()
 
-        border_col = _token_color(t["accent"]) if self.hasFocus() else _token_color(t["border_elevated"] if self._hover > 0.3 else t["border"])
-        p.setPen(QPen(border_col, 1.0))
+        if self.hasFocus() or self.isChecked():
+            border_col = _token_color(t["accent"])
+            pen_w = 1.4 if self.isChecked() else 1.1
+        else:
+            border_col = _token_color(t["border_elevated"] if self._hover > 0.3 else t["border"])
+            pen_w = 1.0
+        p.setPen(QPen(border_col, pen_w))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(rect, 8.0, 8.0)
+        p.drawRoundedRect(rect, 7.0, 7.0)
         p.end()
 
 
@@ -688,7 +664,7 @@ class PresetSwatch(QWidget):
         elif self.live_samples:
             samples = self.live_samples
             n = len(samples)
-            if self.effect == "spectrum_orbit" and n >= 2:
+            if self.effect in ("spectrum_eclipse", "spectrum_orbit") and n >= 2:
                 grad = QConicalGradient(rect.center(), 90.0)
                 for i, col in enumerate(samples):
                     grad.setColorAt(i / n, QColor(*col))
@@ -748,6 +724,18 @@ class PresetSwatch(QWidget):
                 (0.50, "#22C55E"),
                 (0.75, "#3B82F6"),
                 (1.0, "#A855F7"),
+            ):
+                grad.setColorAt(stop, QColor(col))
+            p.setBrush(grad)
+        elif self.effect == "spectrum_eclipse":
+            grad = QConicalGradient(rect.center(), 32.0)
+            for stop, col in (
+                (0.0, "#F4FEFF"),
+                (0.12, "#2BDCFB"),
+                (0.33, "#4047B2"),
+                (0.63, "#6E2D9E"),
+                (0.88, "#EE80E2"),
+                (1.0, "#F4FEFF"),
             ):
                 grad.setColorAt(stop, QColor(col))
             p.setBrush(grad)
@@ -835,6 +823,10 @@ class PresetSwatch(QWidget):
             p.setBrush(grad)
         p.setPen(QPen(QColor(128, 128, 128, 70), 1))
         p.drawRoundedRect(rect, 3.0, 3.0)
+        if self.effect == "spectrum_eclipse":
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#121324"))
+            p.drawEllipse(rect.center(), 3.1, 2.4)
         p.end()
 
 

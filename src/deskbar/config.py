@@ -19,6 +19,7 @@ EFFECTS = (
     "spectrum_cycle",
     "spectrum_orbit",
     "spectrum_prism",
+    "spectrum_eclipse",
     "spectrum_wave",
     "spectrum_ripple",
     "spectrum_aurora",
@@ -31,6 +32,7 @@ EFFECTS = (
 )
 ACCENT_CHOICES = ("blue", "indigo", "emerald", "mono")
 NETWORK_PREF_CHOICES = ("Automatic", "Ethernet", "Wi-Fi")
+WALLPAPER_PRESET_CHOICES = ("spectrum", "aurora", "eclipse", "orbit", "prism", "starlight")
 
 
 def _number(value, default, low, high):
@@ -48,7 +50,7 @@ def _boolean(value, default):
 @dataclass
 class RGBProfile:
     name: str
-    effect: str  # "spectrum_cycle", "spectrum_orbit", "spectrum_prism", "spectrum_wave", "spectrum_ripple", "spectrum_aurora", "spectrum_starlight", "palette_wave", "spectrum_window", "dual_breathe", "static_gradient", "off"
+    effect: str  # One of EFFECTS
     colors: List[Tuple[int, int, int]]  # 2 to 4 RGB tuples
     speed: float = 0.14  # Smooth cycles per second (0.05 to 1.0)
     spread: float = 0.75  # Spatial multi-color density across each device
@@ -142,6 +144,9 @@ class AppConfig:
     update_repo: str = ""
     hidden_sync_tasks: List[str] = field(default_factory=list)
     onboarding_dismissed: bool = False
+    wallpaper_live: bool = False
+    wallpaper_preset: str = "aurora"
+    wallpaper_sync_lighting: bool = True
     last_error: str = field(default="", init=False, repr=False)
     _preserve_invalid_file: bool = field(default=False, init=False, repr=False)
 
@@ -174,6 +179,9 @@ class AppConfig:
                 "update_repo": self.update_repo,
                 "hidden_sync_tasks": list(self.hidden_sync_tasks),
                 "onboarding_dismissed": bool(self.onboarding_dismissed),
+                "wallpaper_live": bool(self.wallpaper_live),
+                "wallpaper_preset": self.wallpaper_preset,
+                "wallpaper_sync_lighting": bool(self.wallpaper_sync_lighting),
                 "profiles": [asdict(p) for p in self.profiles],
             }
             CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -253,6 +261,12 @@ class AppConfig:
                 raw_repo = str(raw.get("update_repo", "")).strip().strip("/")
                 if "/" not in raw_repo or any(ch.isspace() for ch in raw_repo):
                     raw_repo = ""
+                raw_wp_preset = str(raw.get("wallpaper_preset", "aurora")).strip().lower()
+                if raw_wp_preset == "wave":
+                    raw_wp_preset = "eclipse"
+                elif raw_wp_preset == "ripple":
+                    raw_wp_preset = "orbit"
+                wallpaper_preset = raw_wp_preset if raw_wp_preset in WALLPAPER_PRESET_CHOICES else "aurora"
                 return cls(
                     active_profile_index=idx,
                     rgb_enabled=_boolean(raw.get("rgb_enabled"), True),
@@ -270,6 +284,9 @@ class AppConfig:
                     update_repo=raw_repo[:120],
                     hidden_sync_tasks=hidden_sync_tasks,
                     onboarding_dismissed=_boolean(raw.get("onboarding_dismissed"), True),
+                    wallpaper_live=_boolean(raw.get("wallpaper_live"), False),
+                    wallpaper_preset=wallpaper_preset,
+                    wallpaper_sync_lighting=_boolean(raw.get("wallpaper_sync_lighting"), True),
                 )
             except (OSError, ValueError, TypeError) as exc:
                 cfg = cls()

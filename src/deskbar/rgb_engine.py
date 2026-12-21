@@ -19,6 +19,7 @@ import psutil
 from .config import AppConfig, RGBProfile
 from .lamparray import LampArray
 from .openrgb import OpenRGBClient
+from .presets import PRESETS
 from .razer import RazerKeyboard, RazerMouse, RazerTimeoutError
 
 RGBTuple = Tuple[int, int, int]
@@ -90,6 +91,22 @@ def _hsv_rgb(hue: float, sat: float, val: float) -> RGBTuple:
     return (clamp_byte(r * 255.0), clamp_byte(g * 255.0), clamp_byte(b * 255.0))
 
 
+# Color drift is slower than the spatial motion of each lighting effect.
+_HUE_FACTORS = {
+    "spectrum_cycle": 0.22,
+    "spectrum_aurora": 0.65,
+    "spectrum_eclipse": 0.50,
+    "spectrum_wave": 0.60,
+    "spectrum_ripple": 0.62,
+    "spectrum_prism": 0.52,
+    "spectrum_starlight": 0.25,
+}
+_STOCK_SPEEDS = {preset.effect: preset.speed for preset in PRESETS}
+_STOCK_SPEEDS["spectrum_wave"] = 0.08  # Retain the former preset's timing for existing profiles.
+
+# Counterclockwise from the right edge, shared with the Eclipse wallpaper.
+ECLIPSE_ROTATIONS_PER_SECOND = 1.0 / 16.0
+
 _BALANCED_HUE_STOPS: Tuple[float, ...] = (
     0.000,  # Red
     0.055,  # Orange
@@ -110,6 +127,14 @@ def _balanced_hue(phase: float) -> float:
     h0 = _BALANCED_HUE_STOPS[idx]
     h1 = _BALANCED_HUE_STOPS[idx + 1]
     return (h0 + (h1 - h0) * frac) % 1.0
+
+
+def wallpaper_hue(effect: str, elapsed: float) -> float:
+    """Return the stock preset's hue before any per-LED spatial offsets."""
+    phase = elapsed * _STOCK_SPEEDS[effect] * _HUE_FACTORS[effect]
+    if effect in ("spectrum_cycle", "spectrum_starlight"):
+        return phase % 1.0
+    return _balanced_hue(phase)
 
 
 def _starlight_led(
@@ -393,6 +418,11 @@ class RGBEngine:
         self._prev_mouse: Optional[List[RGBTuple]] = None
 
         self._t0 = time.perf_counter()
+
+    @property
+    def elapsed(self) -> float:
+        """Seconds on the lighting clock, including resets on wake and unlock."""
+        return time.perf_counter() - self._t0
 
     @property
     def rgb_enabled(self) -> bool:
@@ -879,7 +909,7 @@ class RGBEngine:
 
         if profile.effect == "spectrum_cycle":
             # Basic slow rainbow spectrum cycle: one unified color at a time across all 3 devices
-            hue = (base_phase * 0.22) % 1.0
+            hue = (base_phase * _HUE_FACTORS[profile.effect]) % 1.0
             r_f, g_f, b_f = colorsys.hsv_to_rgb(hue, 0.96, b_scale)
             col: RGBTuple = (clamp_byte(r_f * 255), clamp_byte(g_f * 255), clamp_byte(b_f * 255))
             fans = [col] * n_fans
@@ -931,7 +961,7 @@ class RGBEngine:
 
         if profile.effect == "spectrum_prism":
             drift = elapsed * profile.speed * 1.15 * dir_sign
-            hue_phase = elapsed * profile.speed * 0.52 * dir_sign
+            hue_phase = base_phase * _HUE_FACTORS[profile.effect]
             for i in range(n_fans):
                 header = i // 30
                 u = (i % 30) / 14.0 + header * 0.30
@@ -965,9 +995,37 @@ class RGBEngine:
                 mouse.append(_hsv_rgb(hue, sat, val))
             return fans, kb_grid, mouse
 
+        if profile.effect == "spectrum_eclipse":
+            rotation = base_phase * ECLIPSE_ROTATIONS_PER_SECOND / _STOCK_SPEEDS[profile.effect]
+            hue = _balanced_hue(base_phase * _HUE_FACTORS[profile.effect])
+
+            def crescent(turn: float, rim: float = 1.0) -> RGBTuple:
+                angle = math.tau * (turn - rotation)
+                light = rim * (0.5 + 0.5 * math.cos(angle)) ** 4
+                # Separate neighboring hues on the two sides of the bright arc.
+                tint = hue + 0.11 * rim * math.sin(angle)
+                return _hsv_rgb(tint, 0.94 - 0.30 * light, b_scale * (0.32 + 0.68 * light))
+
+            # Start each 10-LED fan at the top, with a small lag down the chain.
+            fans = [crescent(0.25 + (i % 10) / 10 + (i // 10) * 0.012) for i in range(n_fans)]
+            for row in range(kb_rows):
+                y = 1.0 - 2.0 * row / (kb_rows - 1)
+                keys = []
+                for col in range(kb_cols):
+                    x = 2.0 * col / (kb_cols - 1) - 1.0
+                    # Follow the rectangular keyboard perimeter and dim its center.
+                    rim = 1.0 - (1.0 - x * x) * (1.0 - y * y)
+                    keys.append(crescent(math.atan2(y, x) / math.tau, rim))
+                kb_grid.append(keys)
+            mouse = [
+                crescent(0.25 + pos) if pos is not None else crescent(0.0, 0.0)
+                for pos in MOUSE_13_PERIMETER_POS
+            ]
+            return fans, kb_grid, mouse
+
         if profile.effect == "spectrum_wave":
             flow = elapsed * profile.speed * 2.0 * dir_sign
-            hue_phase = elapsed * profile.speed * 0.60 * dir_sign
+            hue_phase = base_phase * _HUE_FACTORS[profile.effect]
             for i in range(n_fans):
                 header = i // 30
                 pos_h = (i % 30) / 30.0
@@ -1006,7 +1064,7 @@ class RGBEngine:
         if profile.effect == "spectrum_ripple":
             wave_t = elapsed * profile.speed * 2.2 * dir_sign
             fan_wave_t = elapsed * profile.speed * 1.55 * dir_sign
-            hue_phase = elapsed * profile.speed * 0.62 * dir_sign
+            hue_phase = base_phase * _HUE_FACTORS[profile.effect]
             for i in range(n_fans):
                 header = i // 30
                 ring_dist = 0.5 - 0.5 * math.cos(2.0 * math.pi * (i % 30) / 10.0)
@@ -1048,7 +1106,7 @@ class RGBEngine:
             t2 = elapsed * profile.speed * 2.15 * dir_sign
             t1_f = elapsed * profile.speed * 2.0 * dir_sign
             t2_f = elapsed * profile.speed * 1.35 * dir_sign
-            hue_phase = elapsed * profile.speed * 0.65 * dir_sign
+            hue_phase = base_phase * _HUE_FACTORS[profile.effect]
             for i in range(n_fans):
                 header = i // 30
                 u = (i % 30) / 10.0
@@ -1087,7 +1145,7 @@ class RGBEngine:
             return fans, kb_grid, mouse
 
         if profile.effect == "spectrum_starlight":
-            drift_hue = (elapsed * profile.speed * 0.25 * dir_sign) % 1.0
+            drift_hue = (base_phase * _HUE_FACTORS[profile.effect]) % 1.0
             fans = _starlight_fan_frame(n_fans, elapsed, profile.speed, dir_sign, drift_hue, b_scale)
             kb_grid = [
                 [
@@ -1305,6 +1363,7 @@ class RGBEngine:
                 "spectrum_window",
                 "spectrum_orbit",
                 "spectrum_prism",
+                "spectrum_eclipse",
                 "spectrum_wave",
                 "spectrum_ripple",
                 "spectrum_aurora",

@@ -173,17 +173,21 @@ class DisplayTests(unittest.TestCase):
 
 
 class WallpaperTests(unittest.TestCase):
-    def test_four_styles_are_distinct_4k_images_without_changing_desktop(self):
+    def test_six_presets_and_legacy_aliases_are_distinct_4k_images(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder, patch('deskbar.wallpaper.WALLPAPER_DIR',Path(folder)):
             manager=WallpaperManager()
             signatures=[]
             with patch.object(manager,'set_wallpaper_file',return_value=True):
-                for style in ('aurora_mesh','solar_horizon','cyber_grid','prism_rings'):
+                for style in ('spectrum','aurora','eclipse','orbit','prism','starlight'):
                     path=manager.generate_and_apply_palette_wallpaper([(10,120,240),(240,70,10)],style)
                     with Image.open(path) as image:
                         self.assertEqual(image.size,(3840,2160))
                         signatures.append(image.resize((64,36)).tobytes())
-            self.assertEqual(len(set(signatures)),4)
+                self.assertEqual(len(set(signatures)),6)
+                for alias in ('aurora_mesh','solar_horizon','cyber_grid','prism_rings','ripple'):
+                    path=manager.generate_and_apply_palette_wallpaper([(10,120,240),(240,70,10)],alias)
+                    with Image.open(path) as image:
+                        self.assertEqual(image.size,(3840,2160))
 
     def test_windows_wallpaper_failure_propagates(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as folder, patch('deskbar.wallpaper.WALLPAPER_DIR',Path(folder)):
