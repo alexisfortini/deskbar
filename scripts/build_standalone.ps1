@@ -23,7 +23,7 @@ try {
         Write-Host '2. Compiling Deskbar.exe dev launcher...'
         $OutExe = Join-Path $Root 'Deskbar.exe'
         $IconPath = Join-Path $Root 'assets\deskbar.ico'
-        $SrcFile = Join-Path $Root 'launcher\DeskbarLauncher.cs'
+        $SrcFile = Join-Path $Root 'packaging\DeskbarLauncher.cs'
         & $Csc '/nologo' '/target:winexe' "/out:$OutExe" "/win32icon:$IconPath" '/reference:System.Windows.Forms.dll' $SrcFile
         if ($LASTEXITCODE -ne 0) { throw 'csc.exe failed building Deskbar.exe.' }
     } else {

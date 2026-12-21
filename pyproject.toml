@@ -5,6 +5,35 @@ description = "A compact, native desktop tray flyout for display, audio, lightin
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
+keywords = [
+    "desktop",
+    "flyout",
+    "tray",
+    "menu-bar",
+    "windows",
+    "macos",
+    "pyside6",
+    "opengl",
+    "display",
+    "audio",
+    "rgb",
+    "live-wallpaper",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: MacOS X",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Desktop Environment",
+    "Topic :: System :: Hardware",
+    "Topic :: Utilities",
+]
 dependencies = [
     "comtypes>=1.4.17; sys_platform == 'win32'",
     "hidapi>=0.15.0",
@@ -14,6 +43,12 @@ dependencies = [
     "pyside6>=6.12.0",
     "screen-brightness-control>=0.27.2; sys_platform == 'win32'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/alexisfortini/deskbar"
+Repository = "https://github.com/alexisfortini/deskbar"
+Issues = "https://github.com/alexisfortini/deskbar/issues"
+Releases = "https://github.com/alexisfortini/deskbar/releases"
 
 [project.scripts]
 deskbar = "deskbar:main"

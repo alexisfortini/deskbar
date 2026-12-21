@@ -18,3 +18,7 @@ assets/deskbar.icns
 
 # Generated local verification captures and diagnostics
 artifacts/
+
+# OS metadata
+.DS_Store
+Thumbs.db

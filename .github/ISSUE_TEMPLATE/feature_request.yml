@@ -1,0 +1,35 @@
+name: ✨ Feature Request
+description: Suggest an improvement, control, or shader preset for Deskbar
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform(s)
+      multiple: true
+      options:
+        - Windows 11
+        - macOS
+        - Both / Cross-platform
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What workflow or pain point would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this feel or fit inside Deskbar's compact 396×512 flyout?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (optional)
+      description: Any existing shortcuts, tools, or settings that partially solve this?
