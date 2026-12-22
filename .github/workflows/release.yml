@@ -6,16 +6,16 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
@@ -31,32 +31,62 @@ jobs:
         shell: pwsh
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_standalone.ps1
 
-      - name: Generate SHA-256 checksums
+      - name: Generate SHA-256 checksums and verify expected artifacts
         shell: pwsh
         run: |
-          Push-Location dist
-          Get-ChildItem -File | Where-Object { $_.Name -like 'Deskbar-*' -and ($_.Extension -eq '.zip' -or $_.Extension -eq '.exe') } | ForEach-Object {
-            $hash = (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Out-File -Encoding ascii SHA256SUMS.txt
-          Pop-Location
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content pyproject.toml | Select-String '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $tagVer = $env:GITHUB_REF_NAME.TrimStart('v')
+          if ($ver -ne $tagVer) {
+            throw "pyproject.toml version ($ver) does not match tag ($env:GITHUB_REF_NAME)."
+          }
 
-      - name: Publish GitHub Release (Windows)
-        uses: softprops/action-gh-release@v2
+          $zipName = 'Deskbar-Windows-x64.zip'
+          $setupName = "Deskbar-Setup-$ver.exe"
+          $sumsName = 'SHA256SUMS.txt'
+
+          Push-Location dist
+          try {
+            foreach ($expected in @($zipName, $setupName)) {
+              if (-not (Test-Path $expected)) {
+                throw "Missing expected Windows release artifact: dist\$expected"
+              }
+              if ((Get-Item $expected).Length -le 0) {
+                throw "Empty Windows release artifact: dist\$expected"
+              }
+            }
+            @($zipName, $setupName) | ForEach-Object {
+              $hash = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $_"
+            } | Out-File -Encoding ascii $sumsName
+
+            $sumsText = Get-Content -Raw $sumsName
+            foreach ($expected in @($zipName, $setupName)) {
+              if ($sumsText -notmatch [regex]::Escape($expected)) {
+                throw "Checksum entry missing for $expected in dist\$sumsName"
+              }
+            }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v7
         with:
-          files: |
+          name: release-windows
+          if-no-files-found: error
+          path: |
             dist/Deskbar-Windows-x64.zip
             dist/Deskbar-Setup-*.exe
             dist/SHA256SUMS.txt
-          generate_release_notes: true
 
   build-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
 
@@ -71,10 +101,72 @@ jobs:
       - name: Build standalone macOS .app and .dmg
         run: ./scripts/build_macos.sh
 
-      - name: Publish GitHub Release (macOS)
-        uses: softprops/action-gh-release@v2
+      - name: Verify expected macOS artifacts and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(grep -E '^version[[:space:]]*=[[:space:]]*"[^"]+"' pyproject.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          tag_ver="${GITHUB_REF_NAME#v}"
+          if [[ "$ver" != "$tag_ver" ]]; then
+            echo "pyproject.toml version ($ver) does not match tag ($GITHUB_REF_NAME)." >&2
+            exit 1
+          fi
+          arch="$(uname -m)"
+          dmg="Deskbar-${ver}-macOS-${arch}.dmg"
+          sums="SHA256SUMS-macOS.txt"
+          test -s "dist/$dmg"
+          test -s "dist/$sums"
+          (cd dist && shasum -a 256 -c "$sums")
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v7
         with:
-          files: |
+          name: release-macos
+          if-no-files-found: error
+          path: |
             dist/Deskbar-*-macOS-*.dmg
             dist/SHA256SUMS-macOS.txt
-          generate_release_notes: true
+
+  publish:
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Windows and macOS artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify all release assets and SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="$(grep -E '^version[[:space:]]*=[[:space:]]*"[^"]+"' pyproject.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          cd release-assets
+          ls -lh
+          test -s "Deskbar-Windows-x64.zip"
+          test -s "Deskbar-Setup-${ver}.exe"
+          test -s "SHA256SUMS.txt"
+          test -s "SHA256SUMS-macOS.txt"
+          mac_dmgs=(Deskbar-"${ver}"-macOS-*.dmg)
+          if [[ ! -s "${mac_dmgs[0]}" ]]; then
+            echo "Missing macOS DMG for version ${ver}" >&2
+            exit 1
+          fi
+          sha256sum -c SHA256SUMS.txt
+          sha256sum -c SHA256SUMS-macOS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes \
+            release-assets/*

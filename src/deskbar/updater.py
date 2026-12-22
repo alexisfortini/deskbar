@@ -17,13 +17,36 @@ GITHUB_REPO_ENV = "DESKBAR_GITHUB_REPO"
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _VER_RE = re.compile(r"(\d+)")
 _INSTALLER_NAME_RE = re.compile(r"^Deskbar-Setup-[A-Za-z0-9._-]+\.exe$")
-_MACOS_INSTALLER_NAME_RE = re.compile(r"^Deskbar-[A-Za-z0-9._-]+-macOS-[A-Za-z0-9._-]+\.dmg$")
+_MACOS_INSTALLER_NAME_RE = re.compile(r"^Deskbar-[A-Za-z0-9._-]+-macOS-([A-Za-z0-9._-]+)\.dmg$")
 _SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+[* ]?(.+?)\s*$")
 _MAX_INSTALLER_BYTES = 150 * 1024 * 1024
+_UNIVERSAL_ARCHES = frozenset({"universal", "universal2"})
 
 
 def _active_installer_regex() -> re.Pattern[str]:
     return _MACOS_INSTALLER_NAME_RE if sys.platform == "darwin" else _INSTALLER_NAME_RE
+
+
+def macos_installer_arch(filename: str) -> str:
+    """Return the normalized architecture token embedded in a macOS DMG filename."""
+    name = pathlib.PurePosixPath(str(filename or "")).name
+    m = _MACOS_INSTALLER_NAME_RE.match(name)
+    return m.group(1).strip().lower() if m else ""
+
+
+def is_compatible_macos_installer(filename: str, machine: str | None = None) -> bool:
+    """Return True iff the macOS DMG filename matches the host CPU architecture (or is universal)."""
+    dmg_arch = macos_installer_arch(filename)
+    if not dmg_arch:
+        return False
+    host = (platform.machine() if machine is None else machine).strip().lower()
+    if host in {"arm64", "aarch64"}:
+        accepted = {"arm64", "aarch64"} | _UNIVERSAL_ARCHES
+    elif host in {"x86_64", "amd64", "i386"}:
+        accepted = {"x86_64", "amd64", "intel"} | _UNIVERSAL_ARCHES
+    else:
+        return False
+    return dmg_arch in accepted
 
 
 @dataclass
@@ -101,7 +124,17 @@ def check_for_update(current_version: str, repo: str = "", timeout: float = 5.0)
             if not url.startswith("https://github.com/"):
                 continue
             if installer_re.match(name):
-                if not installer_url or (arch_hint and arch_hint in name.lower() and arch_hint not in installer_name.lower()):
+                if sys.platform == "darwin":
+                    if not is_compatible_macos_installer(name):
+                        continue
+                    dmg_arch = macos_installer_arch(name)
+                    cur_arch = macos_installer_arch(installer_name) if installer_name else ""
+                    if not installer_url or (
+                        cur_arch in _UNIVERSAL_ARCHES and dmg_arch not in _UNIVERSAL_ARCHES
+                    ):
+                        installer_url = url
+                        installer_name = name
+                elif not installer_url:
                     installer_url = url
                     installer_name = name
             elif sys.platform == "darwin" and name.upper() == "SHA256SUMS-MACOS.TXT" and not mac_sums_url:
@@ -167,6 +200,8 @@ def download_and_verify_installer(
         or not _active_installer_regex().match(name)
     ):
         raise ValueError("Missing verified GitHub installer asset metadata")
+    if sys.platform == "darwin" and not is_compatible_macos_installer(name):
+        raise ValueError(f"Incompatible macOS installer architecture: {name}")
 
     headers = {"User-Agent": f"Deskbar/{result.latest_version or '0'}"}
     sums_req = urllib.request.Request(result.checksums_url, headers=headers)

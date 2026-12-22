@@ -15,7 +15,9 @@ from deskbar.updater import (
     check_for_update,
     clean_repo_slug,
     download_and_verify_installer,
+    is_compatible_macos_installer,
     is_newer_version,
+    macos_installer_arch,
     parse_sha256sums,
     parse_version,
     verify_sha256,
@@ -117,6 +119,93 @@ class UpdaterTests(unittest.TestCase):
             ):
                 with self.assertRaises(ValueError):
                     download_and_verify_installer(res, dest_dir=tmp_path)
+
+    def test_macos_installer_rejects_incompatible_architecture(self):
+        self.assertEqual(macos_installer_arch("Deskbar-0.5.1-macOS-arm64.dmg"), "arm64")
+        self.assertTrue(is_compatible_macos_installer("Deskbar-0.5.1-macOS-arm64.dmg", "arm64"))
+        self.assertFalse(is_compatible_macos_installer("Deskbar-0.5.1-macOS-arm64.dmg", "x86_64"))
+        self.assertFalse(is_compatible_macos_installer("Deskbar-0.5.1-macOS-x86_64.dmg", "arm64"))
+        self.assertTrue(is_compatible_macos_installer("Deskbar-0.5.1-macOS-universal2.dmg", "x86_64"))
+        self.assertFalse(is_compatible_macos_installer("Deskbar-0.5.1-macOS-arm64.dmg", "unknown"))
+
+        class _Resp:
+            def __init__(self, payload: dict):
+                self._data = json.dumps(payload).encode("utf-8")
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, *_args):
+                return self._data
+
+        arm_only_release = {
+            "tag_name": "v0.6.0",
+            "html_url": "https://github.com/owner/deskbar/releases/tag/v0.6.0",
+            "assets": [
+                {
+                    "name": "Deskbar-0.6.0-macOS-arm64.dmg",
+                    "browser_download_url": "https://github.com/owner/deskbar/releases/download/v0.6.0/Deskbar-0.6.0-macOS-arm64.dmg",
+                },
+                {
+                    "name": "SHA256SUMS-macOS.txt",
+                    "browser_download_url": "https://github.com/owner/deskbar/releases/download/v0.6.0/SHA256SUMS-macOS.txt",
+                },
+            ],
+        }
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("deskbar.updater.platform.machine", return_value="x86_64"),
+            patch("deskbar.updater.urllib.request.urlopen", return_value=_Resp(arm_only_release)),
+        ):
+            res_intel = check_for_update("0.5.0", "owner/deskbar")
+        self.assertEqual(res_intel.status, "update_available")
+        self.assertEqual(res_intel.installer_url, "")
+        self.assertEqual(res_intel.installer_name, "")
+
+        # Direct download of incompatible DMG must raise before any HTTP call
+        incompatible = UpdateCheckResult(
+            "update_available",
+            latest_version="0.6.0",
+            release_url="https://github.com/owner/deskbar/releases/tag/v0.6.0",
+            installer_url="https://github.com/owner/deskbar/releases/download/v0.6.0/Deskbar-0.6.0-macOS-arm64.dmg",
+            installer_name="Deskbar-0.6.0-macOS-arm64.dmg",
+            checksums_url="https://github.com/owner/deskbar/releases/download/v0.6.0/SHA256SUMS-macOS.txt",
+        )
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("deskbar.updater.platform.machine", return_value="x86_64"),
+            patch("deskbar.updater.urllib.request.urlopen") as mock_open,
+        ):
+            with self.assertRaises(ValueError):
+                download_and_verify_installer(incompatible)
+            mock_open.assert_not_called()
+
+        # When both universal2 and native arm64 exist on Apple Silicon, prefer native arm64
+        both_release = {
+            "tag_name": "v0.6.0",
+            "html_url": "https://github.com/owner/deskbar/releases/tag/v0.6.0",
+            "assets": [
+                {
+                    "name": "Deskbar-0.6.0-macOS-universal2.dmg",
+                    "browser_download_url": "https://github.com/owner/deskbar/releases/download/v0.6.0/Deskbar-0.6.0-macOS-universal2.dmg",
+                },
+                {
+                    "name": "Deskbar-0.6.0-macOS-arm64.dmg",
+                    "browser_download_url": "https://github.com/owner/deskbar/releases/download/v0.6.0/Deskbar-0.6.0-macOS-arm64.dmg",
+                },
+                {
+                    "name": "SHA256SUMS-macOS.txt",
+                    "browser_download_url": "https://github.com/owner/deskbar/releases/download/v0.6.0/SHA256SUMS-macOS.txt",
+                },
+            ],
+        }
+        with (
+            patch.object(sys, "platform", "darwin"),
+            patch("deskbar.updater.platform.machine", return_value="arm64"),
+            patch("deskbar.updater.urllib.request.urlopen", return_value=_Resp(both_release)),
+        ):
+            res_arm = check_for_update("0.5.0", "owner/deskbar")
+        self.assertEqual(res_arm.installer_name, "Deskbar-0.6.0-macOS-arm64.dmg")
 
 
 if __name__ == "__main__":

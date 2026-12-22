@@ -96,12 +96,12 @@ On AC power, Live targets 30 frames per second at up to 3840 pixels wide. On bat
 ## 📦 Download & Install
 
 ### Windows 11
-1. Download **`Deskbar-Setup-0.5.0.exe`** (or portable **`Deskbar-Windows-x64.zip`**) from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS.txt`.
-2. Run **`Deskbar-Setup-0.5.0.exe`** — no admin privileges required. Supports in-place updates from **Settings → Deskbar v0.5.0**.
+1. Download **`Deskbar-Setup-0.5.1.exe`** (or portable **`Deskbar-Windows-x64.zip`**) from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS.txt`.
+2. Run **`Deskbar-Setup-0.5.1.exe`** — no admin privileges required. Supports in-place updates from **Settings → Deskbar v0.5.1**.
 3. **SmartScreen note:** Because the installer is currently unsigned, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** after verifying the SHA-256 hash.
 
 ### macOS (Apple Silicon / Intel)
-1. Download **`Deskbar-0.5.0-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS-macOS.txt`.
+1. Download **`Deskbar-0.5.1-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS-macOS.txt`.
 2. Open the `.dmg`, drag **Deskbar.app** into **Applications**, and launch it. Deskbar runs as a menu-bar-only app (`LSUIElement=true`) with an adaptive light/dark template icon.
 3. **Gatekeeper note:** Local/CI builds without an Apple Developer ID are ad-hoc signed. If macOS blocks first launch, right-click **Deskbar.app → Open** (or run `xattr -dr com.apple.quarantine /Applications/Deskbar.app`) after verifying the SHA-256 hash.
 4. **Optional Homebrew helpers** (not required for core features):
