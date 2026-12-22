@@ -77,9 +77,15 @@ from . import __version__
 from .app_identity import apply_window_app_identity, icon_path
 from .backdrop import apply_backdrop
 from .config import RGBProfile
+from .cooling import POWER_MODE_LABELS, POWER_MODES, format_cooling_summary
 from .live_wallpaper import LiveWallpaperController
 from .network import NetworkManager
-from .performance import PerformanceMonitor, format_bytes_gb, format_relative_time
+from .performance import (
+    PerformanceMonitor,
+    format_battery_badge,
+    format_bytes_gb,
+    format_relative_time,
+)
 from .presets import PRESETS, PRESET_DESCRIPTIONS, matches_preset
 from .startup import StartupManager
 from .wallpaper_shaders import (
@@ -336,7 +342,9 @@ class DeskbarWindow(QMainWindow):
         self.cleaner, self.wallpaper_mgr = cleaner, wallpaper_mgr
         self.network_mgr = network_mgr or NetworkManager()
         self.startup_mgr = startup_mgr or StartupManager()
-        self.perf_mgr = perf_mgr or PerformanceMonitor()
+        self.perf_mgr = perf_mgr or PerformanceMonitor(
+            aquasuite_export=getattr(config, "aquasuite_export", "")
+        )
         self.preview = preview
         self.live_wallpaper = LiveWallpaperController(
             self, preview=preview, lighting_clock=self._wallpaper_lighting_time,
@@ -397,6 +405,10 @@ class DeskbarWindow(QMainWindow):
         self._sync_task_buttons = {}
         self._running_sync_task: str | None = None
         self._last_perf_snapshot = None
+        self._power_mode: str | None = None
+        self._cooling_liquid_rows = []
+        self._cooling_fan_rows = []
+        self._last_cooling_signature = None
         self._initial_poll_done = False
         self._pending_page_refresh = False
         self._gpu_probed = False
@@ -1092,11 +1104,50 @@ class DeskbarWindow(QMainWindow):
         self.displays_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
     def _build_performance(self):
-        lay = self._scroll_page(margins=(12, 10, 12, 10), spacing=10)
+        host_lay = self._scroll_page(margins=(0, 0, 0, 0), spacing=0)
+        self.perf_stack = QStackedWidget()
+        host_lay.addWidget(self.perf_stack)
 
-        # Compute card (CPU + GPU bento mini-cards + Memory)
-        compute_card, compute_lay = self._card(margins=(12, 8, 12, 10), spacing=6)
-        compute_lay.addWidget(label("Compute", "section"))
+        self.perf_main_page = QWidget()
+        self.perf_main_page.setObjectName("Page")
+        lay = QVBoxLayout(self.perf_main_page)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(7)
+
+        # Compute card (Power Mode header + CPU/GPU bento mini-cards + Memory + optional Cooling strip)
+        compute_card, compute_lay = self._card(margins=(12, 6, 12, 6), spacing=4)
+        compute_head = QHBoxLayout()
+        compute_head.setSpacing(6)
+        compute_head.addWidget(label("Compute", "section"))
+        self.battery_label = label("", "muted")
+        apply_tabular_figures(self.battery_label)
+        self.battery_label.hide()
+        compute_head.addWidget(self.battery_label)
+        compute_head.addStretch()
+
+        self.power_mode_buttons: list[QPushButton] = []
+        _pm_tips = {
+            "efficiency": "Quiet — Best power efficiency (BIOS keeps full fan/pump control)",
+            "balanced": "Balanced — Adaptive Windows power mode (BIOS keeps full fan/pump control)",
+            "performance": "Boost — Best performance (BIOS keeps full fan/pump control)",
+        }
+        for mode in POWER_MODES:
+            btn = QPushButton(POWER_MODE_LABELS[mode])
+            btn.setCheckable(True)
+            btn.setProperty("role", "miniSegment")
+            btn.setProperty("powerMode", mode)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            btn.setToolTip(_pm_tips[mode])
+            btn.setFixedHeight(18)
+            btn.clicked.connect(lambda checked=False, m=mode: self._set_power_mode(m))
+            self.power_mode_buttons.append(btn)
+        self.power_mode_seg = SegmentedControl(self.power_mode_buttons, accent=self._accent)
+        self.power_mode_seg.setFixedHeight(22)
+        if sys.platform != "win32":
+            self.power_mode_seg.hide()
+        compute_head.addWidget(self.power_mode_seg)
+        compute_lay.addLayout(compute_head)
 
         bento_row = QHBoxLayout()
         bento_row.setContentsMargins(0, 0, 0, 0)
@@ -1105,8 +1156,8 @@ class DeskbarWindow(QMainWindow):
         cpu_tile = QFrame()
         cpu_tile.setProperty("role", "bentoTile")
         cpu_box_lay = QVBoxLayout(cpu_tile)
-        cpu_box_lay.setContentsMargins(10, 7, 10, 7)
-        cpu_box_lay.setSpacing(4)
+        cpu_box_lay.setContentsMargins(10, 6, 10, 6)
+        cpu_box_lay.setSpacing(3)
         cpu_head = QHBoxLayout()
         cpu_head.setSpacing(6)
         self.cpu_title = label("CPU", "rowTitle")
@@ -1116,15 +1167,15 @@ class DeskbarWindow(QMainWindow):
         cpu_head.addWidget(self.cpu_value)
         cpu_box_lay.addLayout(cpu_head)
         self.cpu_sparkline = Sparkline(max_samples=32, fixed_range=(0.0, 100.0))
-        self.cpu_sparkline.setFixedHeight(24)
+        self.cpu_sparkline.setFixedHeight(22)
         cpu_box_lay.addWidget(self.cpu_sparkline)
         bento_row.addWidget(cpu_tile, 1)
 
         self.gpu_widget = QFrame()
         self.gpu_widget.setProperty("role", "bentoTile")
         gpu_lay = QVBoxLayout(self.gpu_widget)
-        gpu_lay.setContentsMargins(10, 7, 10, 7)
-        gpu_lay.setSpacing(4)
+        gpu_lay.setContentsMargins(10, 6, 10, 6)
+        gpu_lay.setSpacing(3)
         gpu_head = QHBoxLayout()
         gpu_head.setSpacing(6)
         self.gpu_title = label("GPU", "rowTitle")
@@ -1134,14 +1185,14 @@ class DeskbarWindow(QMainWindow):
         gpu_head.addWidget(self.gpu_value)
         gpu_lay.addLayout(gpu_head)
         self.gpu_sparkline = Sparkline(max_samples=32, fixed_range=(0.0, 100.0))
-        self.gpu_sparkline.setFixedHeight(24)
+        self.gpu_sparkline.setFixedHeight(22)
         gpu_lay.addWidget(self.gpu_sparkline)
         bento_row.addWidget(self.gpu_widget, 1)
         compute_lay.addLayout(bento_row)
 
         mem_box_lay = QVBoxLayout()
         mem_box_lay.setContentsMargins(0, 0, 0, 0)
-        mem_box_lay.setSpacing(4)
+        mem_box_lay.setSpacing(3)
         mem_head = QHBoxLayout()
         mem_head.setSpacing(8)
         mem_head.addWidget(label("Memory", "rowTitle"))
@@ -1154,24 +1205,52 @@ class DeskbarWindow(QMainWindow):
         self.memory_bar.setTextVisible(False)
         mem_box_lay.addWidget(self.memory_bar)
         compute_lay.addLayout(mem_box_lay)
+
+        # Minimal read-only Cooling strip (auto-hidden when no cooling sensors exist)
+        self.cooling_divider = QFrame()
+        self.cooling_divider.setProperty("role", "divider")
+        self.cooling_divider.hide()
+        compute_lay.addWidget(self.cooling_divider)
+
+        self.cooling_row = QPushButton("")
+        self.cooling_row.setProperty("role", "driveRow")
+        self.cooling_row.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cooling_row.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.cooling_row.setFlat(True)
+        self.cooling_row.setFixedHeight(self._row_height(20))
+        self.cooling_row.setAccessibleName("Cooling sensors (read-only)")
+        self.cooling_row.clicked.connect(lambda: self._set_perf_subview("cooling"))
+        cool_lay = QHBoxLayout(self.cooling_row)
+        cool_lay.setContentsMargins(0, 0, 0, 0)
+        cool_lay.setSpacing(6)
+        cool_title = label("Cooling", "rowTitle")
+        cool_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        cool_lay.addWidget(cool_title)
+        cool_lay.addStretch()
+        self.cooling_summary_label = label("", "value")
+        self.cooling_summary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        cool_lay.addWidget(self.cooling_summary_label)
+        self.cooling_row.hide()
+        compute_lay.addWidget(self.cooling_row)
+
         lay.addWidget(compute_card)
 
         # Storage card
-        storage_card, storage_lay = self._card(margins=(12, 8, 12, 10), spacing=5)
+        storage_card, storage_lay = self._card(margins=(12, 6, 12, 6), spacing=3)
         storage_lay.addWidget(label("Storage", "section"))
         self.drives_container = QWidget()
         self.drives_container.setObjectName("Page")
         self.drives_layout = QVBoxLayout(self.drives_container)
         self.drives_layout.setContentsMargins(0, 0, 0, 0)
-        self.drives_layout.setSpacing(3)
+        self.drives_layout.setSpacing(2)
         self._drive_placeholder_shown = True
         for i in range(2):
             ph = QWidget()
             ph.setObjectName("Page")
-            ph.setFixedHeight(self._row_height(31))
+            ph.setFixedHeight(self._row_height(26))
             pv = QVBoxLayout(ph)
-            pv.setContentsMargins(0, 2, 0, 2)
-            pv.setSpacing(4)
+            pv.setContentsMargins(0, 1, 0, 1)
+            pv.setSpacing(2)
             pv.addWidget(label("Loading drives…" if i == 0 else " ", "muted"))
             bar = SmoothProgressBar(dark=True, accent=self._accent, semantic_mode="storage")
             bar.setRange(0, 100)
@@ -1183,12 +1262,12 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(storage_card)
 
         # Sync card
-        self.sync_section, sync_lay = self._card(margins=(12, 8, 12, 8), spacing=5)
+        self.sync_section, sync_lay = self._card(margins=(12, 6, 12, 6), spacing=3)
         self.sync_section.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.sync_section.customContextMenuRequested.connect(self._sync_section_menu)
         sync_lay.addWidget(label("Sync", "section"))
         self.sync_tasks_layout = QVBoxLayout()
-        self.sync_tasks_layout.setSpacing(6)
+        self.sync_tasks_layout.setSpacing(3)
         sync_lay.addLayout(self.sync_tasks_layout)
         self.cloud_sync_label = label("", "muted", True)
         self.cloud_sync_label.hide()
@@ -1197,6 +1276,69 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(self.sync_section)
 
         lay.addStretch()
+
+        # In-window Read-Only Cooling sub-view (liquid loop + fans, zero hardware writes)
+        self.perf_cooling_page = QWidget()
+        self.perf_cooling_page.setObjectName("Page")
+        cool_sub_lay = QVBoxLayout(self.perf_cooling_page)
+        cool_sub_lay.setContentsMargins(12, 8, 12, 8)
+        cool_sub_lay.setSpacing(8)
+
+        cool_sub_head = QHBoxLayout()
+        cool_sub_head.setSpacing(8)
+        self.btn_cooling_back = self._button(
+            "Cooling",
+            lambda: self._set_perf_subview("main"),
+            role="backGhost",
+            tip="Back to Performance",
+        )
+        self.btn_cooling_back.setMinimumHeight(24)
+        self.btn_cooling_back.setIconSize(QSize(12, 12))
+        self.btn_cooling_back.setAccessibleName("Back to Performance")
+        cool_sub_head.addWidget(self.btn_cooling_back)
+        cool_sub_head.addStretch()
+        cool_sub_head.addWidget(label("Read-only", "muted"))
+        cool_sub_lay.addLayout(cool_sub_head)
+
+        self.cooling_liquid_card, liquid_lay = self._card(margins=(12, 8, 12, 9), spacing=5)
+        liquid_lay.addWidget(label("Liquid Loop", "section"))
+        self.cooling_liquid_layout = QVBoxLayout()
+        self.cooling_liquid_layout.setContentsMargins(0, 0, 0, 0)
+        self.cooling_liquid_layout.setSpacing(4)
+        liquid_lay.addLayout(self.cooling_liquid_layout)
+        self.cooling_liquid_card.hide()
+        cool_sub_lay.addWidget(self.cooling_liquid_card)
+
+        self.cooling_fans_card, fans_lay = self._card(margins=(12, 8, 12, 9), spacing=5)
+        fans_lay.addWidget(label("Fans", "section"))
+        self.cooling_fans_layout = QVBoxLayout()
+        self.cooling_fans_layout.setContentsMargins(0, 0, 0, 0)
+        self.cooling_fans_layout.setSpacing(4)
+        fans_lay.addLayout(self.cooling_fans_layout)
+        self.cooling_fans_card.hide()
+        cool_sub_lay.addWidget(self.cooling_fans_card)
+
+        cool_footer = QHBoxLayout()
+        cool_footer.setContentsMargins(0, 0, 0, 0)
+        cool_footer.setSpacing(6)
+        self.cooling_sources_label = label("", "muted", True)
+        cool_footer.addWidget(self.cooling_sources_label, 1)
+        self.btn_link_aquasuite = self._button(
+            "Link aquasuite…",
+            self._open_aquasuite_dialog,
+            role="footerLink",
+            tip="Point Deskbar at a custom aquasuite Shared Memory export name or XML file (read-only)",
+        )
+        self.btn_link_aquasuite.setFixedHeight(20)
+        if sys.platform != "win32":
+            self.btn_link_aquasuite.hide()
+        cool_footer.addWidget(self.btn_link_aquasuite)
+        cool_sub_lay.addLayout(cool_footer)
+        cool_sub_lay.addStretch()
+
+        self.perf_stack.addWidget(self.perf_main_page)
+        self.perf_stack.addWidget(self.perf_cooling_page)
+        self.perf_cooling_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
     def _build_settings(self):
         lay = self._scroll_page(margins=(12, 8, 12, 8), spacing=8)
@@ -1327,11 +1469,18 @@ class DeskbarWindow(QMainWindow):
         app_lay.addWidget(self.razer_row)
 
         self.msi_status = label("Not running", "muted")
-        self.btn_stop_msi = self._button("Stop", lambda: self._stop_vendor(False, True), role="subtle", tip="Stop MSI Mystic Light utilities and services")
+        self.btn_stop_msi = self._button("Stop", lambda: self._stop_vendor(False, True), role="subtle", tip="Stop MSI Mystic Light only (keeps MSI Center cooling intact)")
         self.btn_stop_msi.setFixedWidth(58)
         self.btn_stop_msi.setMinimumHeight(22)
         self.msi_row = self._setting_row("MSI", self.msi_status, self.btn_stop_msi, divider=False)
         app_lay.addWidget(self.msi_row)
+        self.rgb_setup_hint = label(
+            "Supports MSI, Razer, Windows Dynamic Lighting & OpenRGB (127.0.0.1:6742).",
+            "muted",
+            True,
+        )
+        self.rgb_setup_hint.hide()
+        app_lay.addWidget(self.rgb_setup_hint)
         lay.addWidget(self.lighting_apps_section)
 
         lay.addStretch()
@@ -1623,6 +1772,15 @@ class DeskbarWindow(QMainWindow):
                     f"{prefix} · Scale {pct}%{suffix}",
                     lambda mid=mon.id, p=pct, mname=mon.name: self._switch_monitor_scale(mid, p, mname),
                 ))
+        hz_mons = [m for m in self._monitors if len(getattr(m, "supported_refresh_rates", ())) >= 2]
+        multi_hz_mons = len(hz_mons) >= 2
+        for mon in hz_mons:
+            prefix = f"Display · {mon.name}" if multi_hz_mons else "Display"
+            for hz in mon.supported_refresh_rates:
+                items.append((
+                    f"{prefix} · Refresh {hz} Hz",
+                    lambda mid=mon.id, r=hz, mname=mon.name: self._switch_monitor_refresh_rate(mid, r, mname),
+                ))
         items.append(("Display · Keep Awake (30 minutes)", lambda: self._set_awake(True, duration_minutes=30)))
         items.append(("Display · Keep Awake (1 hour)", lambda: self._set_awake(True, duration_minutes=60)))
         items.append(("Display · Keep Awake (2 hours)", lambda: self._set_awake(True, duration_minutes=120)))
@@ -1648,6 +1806,16 @@ class DeskbarWindow(QMainWindow):
             ("Tab · Performance", lambda: self._open_page(1)),
             ("Tab · Settings", lambda: self._open_page(2)),
         ])
+        if sys.platform == "win32":
+            for mode in POWER_MODES:
+                lbl = POWER_MODE_LABELS[mode]
+                items.append((f"Power Mode · {lbl}", lambda m=mode: self._set_power_mode(m)))
+        snap = self._last_perf_snapshot
+        if snap is not None and getattr(getattr(snap, "cooling", None), "sensors", ()):
+            items.append((
+                "Cooling · View Fan Speeds & Liquid Loop (Read-only)",
+                lambda: (self._open_page(1), self._set_perf_subview("cooling")),
+            ))
         return items
 
     def _open_command_palette(self):
@@ -2324,6 +2492,11 @@ class DeskbarWindow(QMainWindow):
             self.displays_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
             self.controls_stack.setCurrentIndex(0)
             self.controls_stack.updateGeometry()
+        if hasattr(self, "perf_stack") and self.perf_stack.currentIndex() != 0:
+            self.perf_main_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            self.perf_cooling_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+            self.perf_stack.setCurrentIndex(0)
+            self.perf_stack.updateGeometry()
         old_pix = self.stack.grab() if should_slide else None
         self.stack.setCurrentIndex(index)
         for idx, btn in enumerate(self._tab_buttons):
@@ -2358,6 +2531,8 @@ class DeskbarWindow(QMainWindow):
             self._close_command_palette()
         elif self.stack.currentIndex() == 0 and hasattr(self, "controls_stack") and self.controls_stack.currentIndex() != 0:
             self._set_controls_subview("main")
+        elif self.stack.currentIndex() == 1 and hasattr(self, "perf_stack") and self.perf_stack.currentIndex() != 0:
+            self._set_perf_subview("main")
         elif self.stack.currentIndex() != 0:
             self._open_page(0)
         else:
@@ -2394,6 +2569,8 @@ class DeskbarWindow(QMainWindow):
             self.btn_mixer_back.setIcon(vector_icon("chevron_left", t["muted"], 12))
         if hasattr(self, "btn_displays_back"):
             self.btn_displays_back.setIcon(vector_icon("chevron_left", t["muted"], 12))
+        if hasattr(self, "btn_cooling_back"):
+            self.btn_cooling_back.setIcon(vector_icon("chevron_left", t["muted"], 12))
         self._refresh_mute_icon()
         self._refresh_mic_icon()
         if hasattr(self, "combo_output"):
@@ -2454,19 +2631,42 @@ class DeskbarWindow(QMainWindow):
         else:
             self.btn_mic_mute.setToolTip(base_tip)
 
+    def _tray_tooltip_text(self, awake: bool = False) -> str:
+        parts = ["Deskbar"]
+        if awake and self._awake_until is not None:
+            rem = max(1.0, self._awake_until - time.monotonic())
+            parts.append(f"Awake {format_countdown(rem)}")
+        elif awake:
+            parts.append("Awake")
+        if self._last_muted:
+            parts.append("Muted")
+        elif self._last_volume is not None:
+            parts.append(f"Vol {int(self._last_volume)}%")
+        snap = self._last_perf_snapshot
+        if snap is not None:
+            parts.append(f"CPU {snap.cpu_pct}%")
+            if snap.gpu is not None:
+                if snap.gpu.temp_c is not None:
+                    parts.append(f"GPU {snap.gpu.temp_c}°C")
+                else:
+                    parts.append(f"GPU {snap.gpu.utilization_pct}%")
+            cool_sensors = getattr(getattr(snap, "cooling", None), "sensors", ()) or ()
+            coolant = next((s for s in cool_sensors if s.kind == "coolant"), None)
+            if coolant is not None:
+                parts.append(f"Coolant {coolant.value:.1f}°C")
+            bat = getattr(snap, "battery", None)
+            if bat is not None:
+                parts.append(f"Bat {bat.percent}%")
+        text = " · ".join(parts)
+        return text if len(text) <= 120 else text[:117] + "…"
+
     def _update_tray_badge(self):
         if not hasattr(self, "tray"):
             return
         awake = bool(self.display_mgr.caffeine_active) or bool(self.config.caffeine_enabled and "awake" not in self._jobs)
         t = tokens(bool(self._dark), self._accent, high_contrast=self._high_contrast)
         self.tray.setIcon(create_tray_icon(awake=awake, accent=t["accent"], template=(sys.platform == "darwin")))
-        if awake and self._awake_until is not None:
-            rem = max(1.0, self._awake_until - time.monotonic())
-            self.tray.setToolTip(f"Deskbar · Awake ({format_countdown(rem)} left)")
-        elif awake:
-            self.tray.setToolTip("Deskbar · Keeping awake")
-        else:
-            self.tray.setToolTip("Deskbar")
+        self.tray.setToolTip(self._tray_tooltip_text(awake=awake))
 
     def _apply_theme(self, dark=False, accent=None, high_contrast=None):
         dark = bool(dark)
@@ -2495,6 +2695,10 @@ class DeskbarWindow(QMainWindow):
         self.net_segmented.dark = dark
         self.net_segmented.accent = accent_name
         self.net_segmented.high_contrast = hc
+        if hasattr(self, "power_mode_seg"):
+            self.power_mode_seg.dark = dark
+            self.power_mode_seg.accent = accent_name
+            self.power_mode_seg.high_contrast = hc
         self.accent_picker.dark = dark
         self.accent_picker.high_contrast = hc
         self.accent_picker.set_selected(accent_name)
@@ -2559,6 +2763,8 @@ class DeskbarWindow(QMainWindow):
             self.live_wallpaper.set_light_mode(not dark, animate=True)
         for w in (self.tab_bar, self.net_segmented, self.accent_picker, self.combo_output, self.traffic_chart, self.root):
             w.update()
+        if hasattr(self, "power_mode_seg"):
+            self.power_mode_seg.update()
         self._queue_backdrop()
         if should_fade and old_pix is not None:
             self._theme_transition.start_fade(old_pix, response=0.20)
@@ -2943,6 +3149,14 @@ class DeskbarWindow(QMainWindow):
             self.msi_row.setVisible(show_msi)
             show_apps_section = self.preview or show_razer or show_msi or self.rgb_engine.has_lighting_hardware
             self.lighting_apps_section.setVisible(show_apps_section)
+            if hasattr(self, "rgb_setup_hint"):
+                show_hint = (
+                    sys.platform == "win32"
+                    and not self.preview
+                    and not self.rgb_engine.has_lighting_hardware
+                    and (show_razer or show_msi)
+                )
+                self.rgb_setup_hint.setVisible(show_hint)
 
             self.razer_status.setText(f"{stats.razer_count} running · {stats.razer_mb:.0f} MB" if stats.razer_count else "Not running")
             if "vendor" not in self._jobs:
@@ -2950,6 +3164,7 @@ class DeskbarWindow(QMainWindow):
             self.msi_status.setText(f"{stats.msi_count} running · {stats.msi_mb:.0f} MB" if stats.msi_count else "Not running")
             if "vendor" not in self._jobs:
                 self.btn_stop_msi.setEnabled(stats.msi_count > 0)
+        self._update_tray_badge()
 
     @staticmethod
     def _audio_device_icon_name(dev) -> str:
@@ -3339,11 +3554,244 @@ class DeskbarWindow(QMainWindow):
         self._gpu_probed = True
         self._run("perf-status", self.perf_mgr.snapshot, quiet=True, done=self._perf_result)
 
+    def _set_perf_subview(self, view: str):
+        idx = 1 if view == "cooling" else 0
+        old_idx = self.perf_stack.currentIndex() if hasattr(self, "perf_stack") else idx
+        if hasattr(self, "_controls_transition"):
+            self._controls_transition.stop()
+        should_slide = (
+            old_idx != idx
+            and self.isVisible()
+            and not self.preview
+            and animations_enabled()
+            and hasattr(self, "_controls_transition")
+        )
+        old_pix = self.perf_stack.grab() if should_slide else None
+        if hasattr(self, "perf_stack"):
+            for p_idx, page_w in ((0, self.perf_main_page), (1, self.perf_cooling_page)):
+                page_w.setSizePolicy(
+                    QSizePolicy.Policy.Preferred,
+                    QSizePolicy.Policy.Preferred if p_idx == idx else QSizePolicy.Policy.Ignored,
+                )
+            self.perf_stack.setCurrentIndex(idx)
+            self.perf_stack.updateGeometry()
+        if idx == 1 and self._last_perf_snapshot is not None:
+            self._sync_cooling_subview(getattr(self._last_perf_snapshot, "cooling", None))
+        self._refresh_icons()
+        if should_slide and old_pix is not None:
+            self._settle_widget_layout(self.perf_stack.currentWidget())
+            self._settle_widget_layout(self.perf_stack)
+            new_pix = self.perf_stack.grab()
+            direction = 1 if idx > old_idx else -1
+            self._controls_transition.start_slide(
+                old_pix,
+                new_pix,
+                direction=direction,
+                distance=32.0,
+                response=0.18,
+                target_rect=self._overlay_rect_for(self.perf_stack),
+            )
+
+    def _sync_power_mode_buttons(self, mode: str | None, *, animate: bool = False):
+        if not hasattr(self, "power_mode_seg"):
+            return
+        self._power_mode = mode
+        for btn in self.power_mode_buttons:
+            btn.blockSignals(True)
+            btn.setChecked(btn.property("powerMode") == mode)
+            btn.blockSignals(False)
+        self.power_mode_seg.sync_selection(animate=animate and self.isVisible())
+
+    def _set_power_mode(self, mode: str):
+        if mode not in POWER_MODES:
+            return
+        prev_mode = self._power_mode
+        self._sync_power_mode_buttons(mode, animate=True)
+
+        def done(result, failed):
+            if failed or not result:
+                self._sync_power_mode_buttons(prev_mode, animate=False)
+                if not failed:
+                    self._notice("Could not change Windows Power Mode", error=True)
+                return
+            self._toast(f"Power mode set to {POWER_MODE_LABELS[mode]}", kind="success")
+            self._poll_performance()
+
+        self._run(
+            "power-mode",
+            lambda m=mode: self.perf_mgr.set_power_mode(m),
+            controls=tuple(self.power_mode_buttons),
+            done=done,
+        )
+
+    @staticmethod
+    def _format_cooling_sensor_value(sensor) -> str:
+        if sensor.kind == "coolant":
+            return f"{sensor.value:.1f} {sensor.unit}"
+        if sensor.kind == "flow":
+            val = f"{sensor.value:.0f}" if sensor.value >= 10.0 else f"{sensor.value:.1f}"
+            return f"{val} {sensor.unit}"
+        if sensor.unit == "RPM":
+            if sensor.value == 0:
+                return "Zero-RPM" if sensor.kind == "fan" else "0 RPM"
+            if sensor.percent is not None:
+                return f"{int(round(sensor.value)):,} RPM · {sensor.percent}%"
+            return f"{int(round(sensor.value)):,} RPM"
+        return f"{int(round(sensor.value))} {sensor.unit}"
+
+    def _sync_cooling_subview(self, cooling):
+        sensors = tuple(getattr(cooling, "sensors", ()) or ())
+        sources = tuple(getattr(cooling, "sources", ()) or ())
+        liquid = [s for s in sensors if s.kind in ("coolant", "flow", "pump")]
+        fans = [s for s in sensors if s.kind == "fan"]
+        sig = (
+            tuple((s.name, s.kind, s.value, s.unit, s.percent, s.source) for s in sensors),
+            sources,
+        )
+        if sig == self._last_cooling_signature:
+            return
+        self._last_cooling_signature = sig
+
+        def _populate(layout, items):
+            _clear_layout(layout)
+            for idx, s in enumerate(items):
+                row_w = QWidget()
+                row_w.setObjectName("Page")
+                row_w.setFixedHeight(self._row_height(22))
+                rl = QHBoxLayout(row_w)
+                rl.setContentsMargins(0, 0, 0, 0)
+                rl.setSpacing(8)
+                name_lbl = label(s.name, "rowTitle")
+                val_lbl = label(self._format_cooling_sensor_value(s), "value")
+                val_lbl.setToolTip(f"Source: {s.source} (read-only)")
+                rl.addWidget(name_lbl, 1)
+                rl.addWidget(val_lbl)
+                layout.addWidget(row_w)
+
+        self.cooling_liquid_card.setVisible(bool(liquid))
+        if liquid:
+            _populate(self.cooling_liquid_layout, liquid)
+        self.cooling_fans_card.setVisible(bool(fans))
+        if fans:
+            _populate(self.cooling_fans_layout, fans)
+
+        if sources:
+            self.cooling_sources_label.setText(f"Read-only · {' · '.join(sources)} · BIOS / firmware controls curves")
+        else:
+            self.cooling_sources_label.setText(
+                "No cooling sensors detected. Auto-detects NVML, aquasuite, Aqua Computer HID, HWiNFO & LHM."
+            )
+
+    def _open_aquasuite_dialog(self):
+        self._in_modal = True
+        try:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Link aquasuite Export")
+            dlg.setFixedWidth(360)
+            t = tokens(bool(self._dark), self._accent, high_contrast=self._high_contrast)
+            dlg.setStyleSheet(
+                f"QDialog {{ background: {t['bg']}; color: {t['text']}; }}"
+                f"QLineEdit {{ background: {t['subtle']}; color: {t['text']}; "
+                f"border: 1px solid {t['border']}; border-radius: 6px; padding: 5px 8px; }}"
+            )
+            lay = QVBoxLayout(dlg)
+            lay.setContentsMargins(14, 12, 14, 12)
+            lay.setSpacing(8)
+            info = label(
+                "Enter your aquasuite Shared Memory export name (e.g. LogDataExport) "
+                "or choose an XML file. Strictly read-only.",
+                "muted",
+                True,
+            )
+            lay.addWidget(info)
+
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            edit = QLineEdit(str(getattr(self.config, "aquasuite_export", "") or ""))
+            edit.setPlaceholderText("LogDataExport or C:\\path\\export.xml")
+            row.addWidget(edit, 1)
+
+            def _browse():
+                chosen, _ = QFileDialog.getOpenFileName(
+                    dlg,
+                    "Select aquasuite XML Export",
+                    "",
+                    "XML Files (*.xml);;All Files (*)",
+                )
+                if chosen:
+                    edit.setText(chosen)
+
+            btn_browse = self._button("Browse…", _browse, role="subtle")
+            btn_browse.setFixedHeight(26)
+            row.addWidget(btn_browse)
+            lay.addLayout(row)
+
+            btns = QHBoxLayout()
+            btns.setSpacing(6)
+            btn_clear = self._button("Clear", lambda: edit.setText(""), role="subtle")
+            btn_clear.setFixedHeight(26)
+            btns.addWidget(btn_clear)
+            btns.addStretch()
+            btn_cancel = self._button("Cancel", dlg.reject, role="subtle")
+            btn_cancel.setFixedHeight(26)
+            btns.addWidget(btn_cancel)
+            btn_save = self._button("Save", dlg.accept, role="accent")
+            btn_save.setFixedHeight(26)
+            btns.addWidget(btn_save)
+            lay.addLayout(btns)
+
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                val = edit.text().strip()[:260]
+                self.config.aquasuite_export = val
+                self.config.save()
+                if hasattr(self.perf_mgr, "set_aquasuite_export"):
+                    self.perf_mgr.set_aquasuite_export(val)
+                self._last_cooling_signature = None
+                self._poll_performance()
+                self._toast(
+                    "aquasuite export linked (read-only)" if val else "aquasuite export reset to auto-detect",
+                    kind="success",
+                )
+        finally:
+            self._in_modal = False
+
     def _perf_result(self, snap, failed):
         if failed or snap is None:
             return
         self._last_perf_snapshot = snap
         t = tokens(bool(self._dark), self._accent, high_contrast=self._high_contrast)
+        if hasattr(self, "battery_label"):
+            bat_text, bat_tip = format_battery_badge(getattr(snap, "battery", None))
+            if bat_text:
+                self.battery_label.setText(f"· {bat_text}")
+                self.battery_label.setToolTip(bat_tip)
+                self.battery_label.show()
+            else:
+                self.battery_label.hide()
+        self._update_tray_badge()
+        pm = getattr(snap, "power_mode", None)
+        if hasattr(self, "power_mode_seg") and "power-mode" not in self._jobs:
+            if pm in POWER_MODES:
+                self.power_mode_seg.setVisible(True)
+                self._sync_power_mode_buttons(pm, animate=False)
+            elif sys.platform != "win32":
+                self.power_mode_seg.setVisible(False)
+
+        cooling = getattr(snap, "cooling", None)
+        cool_sensors = tuple(getattr(cooling, "sensors", ()) or ())
+        if hasattr(self, "cooling_row"):
+            has_cool = bool(cool_sensors)
+            self.cooling_row.setVisible(has_cool)
+            self.cooling_divider.setVisible(has_cool)
+            if has_cool:
+                summary = format_cooling_summary(cooling)
+                self.cooling_summary_label.setText(f"{summary}  ›" if summary else "Details  ›")
+                tip_lines = [f"{s.name}: {self._format_cooling_sensor_value(s)}" for s in cool_sensors]
+                if getattr(cooling, "sources", ()):
+                    tip_lines.append(f"Sources: {', '.join(cooling.sources)} (read-only)")
+                self.cooling_row.setToolTip("\n".join(tip_lines))
+            if hasattr(self, "perf_stack") and self.perf_stack.currentIndex() == 1:
+                self._sync_cooling_subview(cooling)
         freq_str = f" · {snap.cpu_freq_ghz:.1f} GHz" if snap.cpu_freq_ghz else ""
         self.cpu_title.setToolTip(f"{snap.cpu_name} ({snap.cpu_cores} cores)")
         self.cpu_value.setText(f"{snap.cpu_pct}%{freq_str}")
@@ -3394,8 +3842,8 @@ class DeskbarWindow(QMainWindow):
                 row_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
                 row_btn.setFlat(True)
                 vbox = QVBoxLayout(row_btn)
-                vbox.setContentsMargins(0, 2, 0, 2)
-                vbox.setSpacing(4)
+                vbox.setContentsMargins(0, 1, 0, 1)
+                vbox.setSpacing(2)
                 top = QHBoxLayout()
                 top.setSpacing(8)
                 name_lbl = label("", "rowTitle")
@@ -3415,7 +3863,7 @@ class DeskbarWindow(QMainWindow):
                 bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 vbox.addLayout(top)
                 vbox.addWidget(bar)
-                row_btn.setFixedHeight(self._row_height(31))
+                row_btn.setFixedHeight(self._row_height(26))
                 row_btn.clicked.connect(
                     lambda checked=False, btn=row_btn: self._open_drive(btn.property("driveLetter") or "")
                 )
@@ -4405,6 +4853,13 @@ class DeskbarWindow(QMainWindow):
                 scale_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
                 scale_btn.hide()
                 bottom.addWidget(scale_btn)
+                hz_btn = self._button("60 Hz", None, role="pillSegment", tip="Change display refresh rate")
+                apply_tabular_figures(hz_btn)
+                hz_btn.setFixedHeight(20)
+                hz_btn.setIconSize(QSize(9, 9))
+                hz_btn.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+                hz_btn.hide()
+                bottom.addWidget(hz_btn)
                 rl.addLayout(bottom)
                 slider.valueChanged.connect(
                     lambda val, s=slider, v_lbl=val_lbl: self._on_monitor_slider(s, v_lbl, val)
@@ -4415,13 +4870,16 @@ class DeskbarWindow(QMainWindow):
                 scale_btn.clicked.connect(
                     lambda checked=False, b=scale_btn: self._on_monitor_row_scale(b)
                 )
+                hz_btn.clicked.connect(
+                    lambda checked=False, b=hz_btn: self._on_monitor_row_refresh(b)
+                )
                 self.monitors_layout.addWidget(row_w)
-                self._monitor_rows.append(((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay), scale_btn))
+                self._monitor_rows.append(((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay), scale_btn, hz_btn))
 
         t = tokens(bool(self._dark), self._accent, high_contrast=self._high_contrast)
         chevron = vector_icon("chevron_down", t["muted"], 10)
         chevron_sm = vector_icon("chevron_down", t["muted"], 9)
-        for ((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay), scale_btn), mon in zip(self._monitor_rows, clean_monitors):
+        for ((icon_lbl, name_lbl), slider, val_lbl, in_btn, (in_pills_host, in_pills_lay), scale_btn, hz_btn), mon in zip(self._monitor_rows, clean_monitors):
             icon_name = "laptop" if getattr(mon, "method", "") == "wmi" else "display"
             icon_lbl.setPixmap(vector_icon(icon_name, t["muted"], 13).pixmap(13, 13))
             inputs = tuple(getattr(mon, "inputs", ()) or ())
@@ -4432,6 +4890,7 @@ class DeskbarWindow(QMainWindow):
             slider.setProperty("monitorId", mon.id)
             in_btn.setProperty("monitorId", mon.id)
             scale_btn.setProperty("monitorId", mon.id)
+            hz_btn.setProperty("monitorId", mon.id)
             if 2 <= len(inputs) <= 4:
                 in_btn.hide()
                 _clear_layout(in_pills_lay)
@@ -4472,6 +4931,17 @@ class DeskbarWindow(QMainWindow):
                 scale_btn.show()
             else:
                 scale_btn.hide()
+            rates = tuple(getattr(mon, "supported_refresh_rates", ()) or ())
+            if len(rates) >= 2:
+                cur_hz = getattr(mon, "refresh_hz", None)
+                hz_btn.setText(f"{cur_hz} Hz" if cur_hz is not None else "Hz")
+                hz_btn.setIcon(chevron_sm)
+                hz_btn.setToolTip(
+                    f"{mon.name} refresh rate: {cur_hz} Hz" if cur_hz is not None else f"Change {mon.name} refresh rate"
+                )
+                hz_btn.show()
+            else:
+                hz_btn.hide()
             bright_ok = bool(getattr(mon, "brightness_supported", True))
             slider.setEnabled(bright_ok)
             if not bright_ok:
@@ -4490,6 +4960,46 @@ class DeskbarWindow(QMainWindow):
         mon = next((m for m in self._monitors if m.id == mon_id), None)
         if mon is not None:
             self._display_scale_menu_for_monitor(mon, btn)
+
+    def _on_monitor_row_refresh(self, btn: QPushButton):
+        mon_id = btn.property("monitorId") or ""
+        mon = next((m for m in self._monitors if m.id == mon_id), None)
+        if mon is None:
+            return
+        rates = tuple(getattr(mon, "supported_refresh_rates", ()) or ())
+        if len(rates) < 2:
+            return
+        cur_hz = getattr(mon, "refresh_hz", None)
+        menu = self._styled_menu()
+        for hz in rates:
+            act = menu.addAction(f"{hz} Hz")
+            act.setCheckable(True)
+            act.setChecked(cur_hz == hz)
+            act.triggered.connect(
+                lambda checked=False, mid=mon.id, r=hz, mname=mon.name: self._switch_monitor_refresh_rate(mid, r, mname)
+            )
+        menu.exec(btn.mapToGlobal(QPoint(0, btn.height() + 2)))
+
+    def _switch_monitor_refresh_rate(self, monitor_id: str | None, hz: int, monitor_name: str = ""):
+        def work():
+            if not self.display_mgr.set_monitor_refresh_rate(monitor_id, hz):
+                raise OSError(getattr(self.display_mgr, "last_error", "") or f"Could not set refresh rate to {hz} Hz")
+            return True
+
+        def done(result, failed):
+            if not failed and result:
+                for mon in self._monitors:
+                    if not monitor_id or mon.id == monitor_id:
+                        mon.refresh_hz = hz
+                        break
+                if hasattr(self, "controls_stack") and self.controls_stack.currentIndex() == 2:
+                    self._sync_monitors(self._monitors)
+                multi = len([m for m in self._monitors if len(getattr(m, "supported_refresh_rates", ())) >= 2]) >= 2
+                msg = f"{monitor_name} set to {hz} Hz" if (multi and monitor_name) else f"Refresh rate set to {hz} Hz"
+                self._toast(msg, kind="success")
+            self._poll()
+
+        self._run("display-refresh", work, done=done)
 
     def _on_monitor_row_input(self, btn: QPushButton):
         mon_id = btn.property("monitorId") or ""

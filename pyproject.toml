@@ -1,6 +1,6 @@
 [project]
 name = "deskbar"
-version = "0.4.0"
+version = "0.5.0"
 description = "A compact, native desktop tray flyout for display, audio, lighting, networking, and system telemetry."
 readme = "README.md"
 license = { text = "MIT" }

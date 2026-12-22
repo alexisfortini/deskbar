@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import json
 import os
@@ -26,6 +26,12 @@ else:
     comtypes = None  # type: ignore[assignment]
 import psutil
 
+from .cooling import (
+    CoolingReader,
+    CoolingSnapshot,
+    read_power_mode,
+    set_power_mode as _set_system_power_mode,
+)
 from .network import powershell
 
 _CLOUD_MOUNT_LABELS = {"google drive", "onedrive", "icloud drive", "dropbox"}
@@ -118,6 +124,16 @@ class GpuStats:
     vram_used_gb: float
     vram_total_gb: float
     temp_c: Optional[int] = None
+    fan_pct: Optional[int] = None
+    fan_rpms: tuple[int, ...] = ()
+    fan_source: str = "NVML"
+
+
+@dataclass(frozen=True)
+class BatteryStats:
+    percent: int
+    plugged: bool
+    secs_left: Optional[int] = None
 
 
 @dataclass
@@ -221,6 +237,51 @@ class PerformanceSnapshot:
     drives: List[DriveStats]
     sync_tasks: List[SyncTaskInfo]
     cloud_apps: List[str]
+    power_mode: Optional[str] = None
+    cooling: CoolingSnapshot = field(default_factory=CoolingSnapshot)
+    battery: Optional[BatteryStats] = None
+
+
+def read_battery_stats() -> Optional[BatteryStats]:
+    """Read laptop battery status via psutil; returns None on desktops."""
+    try:
+        bat = psutil.sensors_battery()
+    except Exception:
+        return None
+    if bat is None or bat.percent is None:
+        return None
+    secs = getattr(bat, "secsleft", None)
+    clean_secs: Optional[int] = None
+    if isinstance(secs, (int, float)) and secs > 0 and secs not in (
+        getattr(psutil, "POWER_TIME_UNLIMITED", -2),
+        getattr(psutil, "POWER_TIME_UNKNOWN", -1),
+    ):
+        if secs < 7 * 86400:
+            clean_secs = int(secs)
+    return BatteryStats(
+        percent=max(0, min(100, int(round(bat.percent)))),
+        plugged=bool(getattr(bat, "power_plugged", False)),
+        secs_left=clean_secs,
+    )
+
+
+def format_battery_badge(battery: Optional[BatteryStats]) -> tuple[str, str]:
+    """Return (short_label, tooltip) for a laptop battery, or ('', '') if absent."""
+    if battery is None:
+        return "", ""
+    if battery.plugged:
+        short = f"⚡ {battery.percent}%"
+        tip = f"Plugged in · {battery.percent}%" if battery.percent >= 100 else f"Charging · {battery.percent}%"
+        return short, tip
+    short = f"{battery.percent}%"
+    if battery.secs_left and battery.secs_left >= 60:
+        mins = int(battery.secs_left // 60)
+        hrs, rem = divmod(mins, 60)
+        eta = f"{hrs}h {rem}m" if hrs > 0 else f"{rem}m"
+        tip = f"Battery {battery.percent}% · {eta} remaining"
+    else:
+        tip = f"Battery {battery.percent}%"
+    return short, tip
 
 
 def format_bytes_gb(gb: float) -> str:
@@ -281,6 +342,49 @@ if sys.platform == "win32":
 
     class _NvmlMemory(ctypes.Structure):
         _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
+
+
+    class _NvmlFanSpeedInfo(ctypes.Structure):
+        _fields_ = [("version", ctypes.c_uint), ("fan", ctypes.c_uint), ("speed", ctypes.c_uint)]
+
+
+    class _AdlTemperature(ctypes.Structure):
+        _fields_ = [("iSize", ctypes.c_int), ("iTemperature", ctypes.c_int)]
+
+
+    class _AdlFanSpeedValue(ctypes.Structure):
+        _fields_ = [
+            ("iSize", ctypes.c_int),
+            ("iSpeedType", ctypes.c_int),
+            ("iFanSpeed", ctypes.c_int),
+            ("iFlags", ctypes.c_int),
+        ]
+
+
+    class _AdlSingleSensorData(ctypes.Structure):
+        _fields_ = [("supported", ctypes.c_int), ("value", ctypes.c_int)]
+
+
+    class _AdlPMLogDataOutput(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_int), ("sensors", _AdlSingleSensorData * 256)]
+
+
+    class _CtlInitArgs(ctypes.Structure):
+        _fields_ = [
+            ("Size", ctypes.c_uint32),
+            ("Version", ctypes.c_uint8),
+            ("AppVersion", ctypes.c_uint32),
+            ("flags", ctypes.c_uint32),
+            ("SupportedVersion", ctypes.c_uint32),
+            ("ApplicationUID", ctypes.c_ubyte * 16),
+        ]
+
+
+    _ADL_PMLOG_TEMPERATURE_EDGE = 8
+    _ADL_PMLOG_FAN_RPM = 14
+    _ADL_PMLOG_FAN_PERCENTAGE = 15
+    _GPU_VENDOR_AMD = 0x1002
+    _GPU_VENDOR_INTEL = 0x8086
 
 
     class _DxgiLuid(ctypes.Structure):
@@ -447,8 +551,9 @@ def _filter_macos_partitions(partitions) -> list[tuple[str, str, str]]:
 class PerformanceMonitor:
     """Collects CPU, GPU, memory, storage, and sync status without hardcoding a specific PC."""
 
-    def __init__(self) -> None:
+    def __init__(self, aquasuite_export: str = "") -> None:
         self._cpu_name = _read_cpu_name()
+        self._cooling = CoolingReader(aquasuite_export=aquasuite_export)
         self._gpu_lock = threading.Lock()
         self._nvml = None
         self._nvml_handle = None
@@ -460,7 +565,15 @@ class PerformanceMonitor:
         self._dxgi_name: str = ""
         self._dxgi_total_gb: float = 0.0
         self._dxgi_luid_prefix: str = ""
+        self._dxgi_vendor_id: int = 0
         self._dxgi_probed = False
+        self._adl = None
+        self._adl_ctx = None
+        self._adl_malloc_cb = None
+        self._adl_probed = False
+        self._igcl = None
+        self._igcl_api = None
+        self._igcl_probed = False
         self._last_gpu: Optional[GpuStats] = None
         self._sync_tasks: List[SyncTaskInfo] = []
         self._last_sync_scan = -120.0
@@ -507,12 +620,36 @@ class PerformanceMonitor:
                 return None
             temp = ctypes.c_uint()
             temp_c = int(temp.value) if nvml.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(temp)) == 0 else None
+            fan_pct: Optional[int] = None
+            try:
+                pct_val = ctypes.c_uint()
+                if nvml.nvmlDeviceGetFanSpeed(handle, ctypes.byref(pct_val)) == 0:
+                    fan_pct = max(0, min(100, int(pct_val.value)))
+            except Exception:
+                fan_pct = None
+            fan_rpms_list: list[int] = []
+            try:
+                num_fans = ctypes.c_uint()
+                if hasattr(nvml, "nvmlDeviceGetNumFans") and hasattr(nvml, "nvmlDeviceGetFanSpeedRPM"):
+                    if nvml.nvmlDeviceGetNumFans(handle, ctypes.byref(num_fans)) == 0:
+                        for fan_idx in range(min(int(num_fans.value), 8)):
+                            info = _NvmlFanSpeedInfo(
+                                version=(1 << 24) | ctypes.sizeof(_NvmlFanSpeedInfo),
+                                fan=fan_idx,
+                                speed=0,
+                            )
+                            if nvml.nvmlDeviceGetFanSpeedRPM(handle, ctypes.byref(info)) == 0:
+                                fan_rpms_list.append(max(0, int(info.speed)))
+            except Exception:
+                fan_rpms_list = []
             return GpuStats(
                 name=clean_gpu_name(name_buf.value.decode("utf-8", errors="replace")),
                 utilization_pct=max(0, min(100, int(util.gpu))),
                 vram_used_gb=max(0.0, mem.used / (1024.0**3)),
                 vram_total_gb=max(0.1, mem.total / (1024.0**3)),
                 temp_c=temp_c,
+                fan_pct=fan_pct,
+                fan_rpms=tuple(fan_rpms_list),
             )
         except Exception:
             return None
@@ -550,6 +687,7 @@ class PerformanceMonitor:
             vram_bytes = best_desc.DedicatedVideoMemory if best_desc.DedicatedVideoMemory >= (256 * 1024**2) else best_desc.SharedSystemMemory
             self._dxgi_name = clean_gpu_name(best_desc.Description)
             self._dxgi_total_gb = max(0.1, vram_bytes / (1024.0**3))
+            self._dxgi_vendor_id = int(best_desc.VendorId)
             self._dxgi_luid_prefix = (
                 f"luid_0x{best_desc.AdapterLuid.HighPart & 0xFFFFFFFF:08x}"
                 f"_0x{best_desc.AdapterLuid.LowPart & 0xFFFFFFFF:08x}"
@@ -591,6 +729,157 @@ class PerformanceMonitor:
         arr = ctypes.cast(buf, ctypes.POINTER(_PdhFmtCounterItemW * item_count.value)).contents
         return [(item.szName or "", float(item.FmtValue.doubleValue)) for item in arr if item.FmtValue.CStatus in (0, 1)]
 
+    def _init_amd_adl(self) -> bool:
+        if self._adl_probed:
+            return self._adl_ctx is not None
+        self._adl_probed = True
+        if sys.platform != "win32":
+            return False
+        try:
+            adl = ctypes.CDLL("atiadlxx.dll")
+            crt = ctypes.CDLL("msvcrt")
+            crt.malloc.argtypes = [ctypes.c_size_t]
+            crt.malloc.restype = ctypes.c_void_p
+            alloc_t = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_int)
+            malloc_cb = alloc_t(lambda sz: crt.malloc(max(1, int(sz))))
+            adl.ADL2_Main_Control_Create.argtypes = [alloc_t, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+            adl.ADL2_Main_Control_Create.restype = ctypes.c_int
+            ctx = ctypes.c_void_p()
+            if adl.ADL2_Main_Control_Create(malloc_cb, 1, ctypes.byref(ctx)) != 0 or not ctx:
+                return False
+            self._adl = adl
+            self._adl_ctx = ctx
+            self._adl_malloc_cb = malloc_cb
+            return True
+        except Exception:
+            return False
+
+    def _read_amd_adl_sensors(self) -> tuple[Optional[int], Optional[int], tuple[int, ...]]:
+        if not self._init_amd_adl():
+            return None, None, ()
+        adl, ctx = self._adl, self._adl_ctx
+        temp_c: Optional[int] = None
+        fan_pct: Optional[int] = None
+        fan_rpms: list[int] = []
+        try:
+            if hasattr(adl, "ADL2_New_QueryPMLogData_Get"):
+                adl.ADL2_New_QueryPMLogData_Get.argtypes = [
+                    ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(_AdlPMLogDataOutput)
+                ]
+                adl.ADL2_New_QueryPMLogData_Get.restype = ctypes.c_int
+                out = _AdlPMLogDataOutput()
+                if adl.ADL2_New_QueryPMLogData_Get(ctx, 0, ctypes.byref(out)) == 0:
+                    s_t = out.sensors[_ADL_PMLOG_TEMPERATURE_EDGE]
+                    if s_t.supported and -20 <= s_t.value <= 130:
+                        temp_c = int(s_t.value)
+                    s_r = out.sensors[_ADL_PMLOG_FAN_RPM]
+                    if s_r.supported and 0 <= s_r.value <= 20000:
+                        fan_rpms.append(int(s_r.value))
+                    s_p = out.sensors[_ADL_PMLOG_FAN_PERCENTAGE]
+                    if s_p.supported and 0 <= s_p.value <= 100:
+                        fan_pct = int(s_p.value)
+        except Exception:
+            pass
+        if temp_c is None:
+            try:
+                if hasattr(adl, "ADL2_Overdrive5_Temperature_Get"):
+                    adl.ADL2_Overdrive5_Temperature_Get.argtypes = [
+                        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(_AdlTemperature)
+                    ]
+                    adl.ADL2_Overdrive5_Temperature_Get.restype = ctypes.c_int
+                    t_st = _AdlTemperature(iSize=ctypes.sizeof(_AdlTemperature))
+                    if adl.ADL2_Overdrive5_Temperature_Get(ctx, 0, 0, ctypes.byref(t_st)) == 0:
+                        val = int(round(t_st.iTemperature / 1000.0))
+                        if -20 <= val <= 130:
+                            temp_c = val
+            except Exception:
+                pass
+        if not fan_rpms and fan_pct is None:
+            try:
+                if hasattr(adl, "ADL2_Overdrive5_FanSpeed_Get"):
+                    adl.ADL2_Overdrive5_FanSpeed_Get.argtypes = [
+                        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(_AdlFanSpeedValue)
+                    ]
+                    adl.ADL2_Overdrive5_FanSpeed_Get.restype = ctypes.c_int
+                    rpm_st = _AdlFanSpeedValue(iSize=ctypes.sizeof(_AdlFanSpeedValue), iSpeedType=2)
+                    if adl.ADL2_Overdrive5_FanSpeed_Get(ctx, 0, 0, ctypes.byref(rpm_st)) == 0 and 0 <= rpm_st.iFanSpeed <= 20000:
+                        fan_rpms.append(int(rpm_st.iFanSpeed))
+                    pct_st = _AdlFanSpeedValue(iSize=ctypes.sizeof(_AdlFanSpeedValue), iSpeedType=1)
+                    if adl.ADL2_Overdrive5_FanSpeed_Get(ctx, 0, 0, ctypes.byref(pct_st)) == 0 and 0 <= pct_st.iFanSpeed <= 100:
+                        fan_pct = int(pct_st.iFanSpeed)
+            except Exception:
+                pass
+        return temp_c, fan_pct, tuple(fan_rpms)
+
+    def _init_intel_igcl(self) -> bool:
+        if self._igcl_probed:
+            return self._igcl_api is not None
+        self._igcl_probed = True
+        if sys.platform != "win32":
+            return False
+        try:
+            lib = ctypes.CDLL("ControlLib.dll")
+            lib.ctlInit.argtypes = [ctypes.POINTER(_CtlInitArgs), ctypes.POINTER(ctypes.c_void_p)]
+            lib.ctlInit.restype = ctypes.c_int
+            args = _CtlInitArgs(Size=ctypes.sizeof(_CtlInitArgs), Version=0)
+            api = ctypes.c_void_p()
+            if lib.ctlInit(ctypes.byref(args), ctypes.byref(api)) != 0 or not api:
+                return False
+            self._igcl = lib
+            self._igcl_api = api
+            return True
+        except Exception:
+            return False
+
+    def _read_intel_igcl_sensors(self) -> tuple[Optional[int], Optional[int], tuple[int, ...]]:
+        if not self._init_intel_igcl():
+            return None, None, ()
+        lib, api = self._igcl, self._igcl_api
+        temp_c: Optional[int] = None
+        fan_pct: Optional[int] = None
+        fan_rpms: list[int] = []
+        try:
+            count = ctypes.c_uint32(0)
+            lib.ctlEnumerateDevices.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+            lib.ctlEnumerateDevices.restype = ctypes.c_int
+            if lib.ctlEnumerateDevices(api, ctypes.byref(count), None) != 0 or count.value == 0:
+                return None, None, ()
+            devs = (ctypes.c_void_p * int(count.value))()
+            if lib.ctlEnumerateDevices(api, ctypes.byref(count), devs) != 0:
+                return None, None, ()
+            dev = devs[0]
+
+            t_cnt = ctypes.c_uint32(0)
+            lib.ctlEnumTemperatureSensors.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+            lib.ctlEnumTemperatureSensors.restype = ctypes.c_int
+            if lib.ctlEnumTemperatureSensors(dev, ctypes.byref(t_cnt), None) == 0 and t_cnt.value > 0:
+                t_handles = (ctypes.c_void_p * int(t_cnt.value))()
+                if lib.ctlEnumTemperatureSensors(dev, ctypes.byref(t_cnt), t_handles) == 0:
+                    lib.ctlTemperatureGetState.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_double)]
+                    lib.ctlTemperatureGetState.restype = ctypes.c_int
+                    val = ctypes.c_double(0.0)
+                    for th in t_handles:
+                        if lib.ctlTemperatureGetState(th, ctypes.byref(val)) == 0 and -20.0 <= val.value <= 130.0:
+                            temp_c = max(temp_c or -20, int(round(val.value)))
+
+            f_cnt = ctypes.c_uint32(0)
+            lib.ctlEnumFans.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+            lib.ctlEnumFans.restype = ctypes.c_int
+            if lib.ctlEnumFans(dev, ctypes.byref(f_cnt), None) == 0 and f_cnt.value > 0:
+                f_handles = (ctypes.c_void_p * int(f_cnt.value))()
+                if lib.ctlEnumFans(dev, ctypes.byref(f_cnt), f_handles) == 0:
+                    lib.ctlFanGetState.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int32)]
+                    lib.ctlFanGetState.restype = ctypes.c_int
+                    spd = ctypes.c_int32(-1)
+                    for fh in f_handles[:8]:
+                        if lib.ctlFanGetState(fh, 0, ctypes.byref(spd)) == 0 and 0 <= spd.value <= 20000:
+                            fan_rpms.append(int(spd.value))
+                        elif fan_pct is None and lib.ctlFanGetState(fh, 1, ctypes.byref(spd)) == 0 and 0 <= spd.value <= 100:
+                            fan_pct = int(spd.value)
+        except Exception:
+            pass
+        return temp_c, fan_pct, tuple(fan_rpms)
+
     def _read_gpu_dxgi_pdh(self) -> Optional[GpuStats]:
         if not self._init_dxgi_pdh():
             return None
@@ -599,12 +888,27 @@ class PerformanceMonitor:
             prefix = self._dxgi_luid_prefix
             util_sum = sum(v for n, v in self._read_pdh_array(self._pdh_util) if prefix in n.lower())
             mem_bytes = max((v for n, v in self._read_pdh_array(self._pdh_mem) if prefix in n.lower()), default=0.0)
+            temp_c: Optional[int] = None
+            fan_pct: Optional[int] = None
+            fan_rpms: tuple[int, ...] = ()
+            fan_source = "DXGI"
+            if self._dxgi_vendor_id == _GPU_VENDOR_AMD:
+                temp_c, fan_pct, fan_rpms = self._read_amd_adl_sensors()
+                if fan_pct is not None or fan_rpms:
+                    fan_source = "AMD ADL"
+            elif self._dxgi_vendor_id == _GPU_VENDOR_INTEL:
+                temp_c, fan_pct, fan_rpms = self._read_intel_igcl_sensors()
+                if fan_pct is not None or fan_rpms:
+                    fan_source = "Intel IGCL"
             return GpuStats(
                 name=self._dxgi_name,
                 utilization_pct=max(0, min(100, int(round(util_sum)))),
                 vram_used_gb=max(0.0, mem_bytes / (1024.0**3)),
                 vram_total_gb=self._dxgi_total_gb,
-                temp_c=None,
+                temp_c=temp_c,
+                fan_pct=fan_pct,
+                fan_rpms=fan_rpms,
+                fan_source=fan_source,
             )
         except Exception:
             return None
@@ -640,6 +944,25 @@ class PerformanceMonitor:
                     pass
                 self._nvml = None
                 self._nvml_handle = None
+            if self._adl is not None and self._adl_ctx is not None:
+                try:
+                    self._adl.ADL2_Main_Control_Destroy.argtypes = [ctypes.c_void_p]
+                    self._adl.ADL2_Main_Control_Destroy.restype = ctypes.c_int
+                    self._adl.ADL2_Main_Control_Destroy(self._adl_ctx)
+                except Exception:
+                    pass
+                self._adl = None
+                self._adl_ctx = None
+                self._adl_malloc_cb = None
+            if self._igcl is not None and self._igcl_api is not None:
+                try:
+                    self._igcl.ctlClose.argtypes = [ctypes.c_void_p]
+                    self._igcl.ctlClose.restype = ctypes.c_int
+                    self._igcl.ctlClose(self._igcl_api)
+                except Exception:
+                    pass
+                self._igcl = None
+                self._igcl_api = None
             if self._pdh is not None and self._pdh_query is not None:
                 try:
                     self._pdh.PdhCloseQuery(self._pdh_query)
@@ -919,6 +1242,13 @@ class PerformanceMonitor:
             gpu = self._last_gpu
         sync_tasks = self._read_sync_tasks(force=refresh_tasks) if include_sync else list(self._sync_tasks)
         mem_used = (vm.total - vm.available) if sys.platform == "darwin" else vm.used
+        power_mode = read_power_mode()
+        battery = read_battery_stats()
+        cooling = self._cooling.read(
+            gpu_fan_pct=gpu.fan_pct if gpu is not None else None,
+            gpu_fan_rpms=gpu.fan_rpms if gpu is not None else (),
+            gpu_fan_source=getattr(gpu, "fan_source", "NVML") if gpu is not None else "NVML",
+        )
         return PerformanceSnapshot(
             cpu_name=self._cpu_name,
             cpu_pct=cpu_pct,
@@ -931,7 +1261,16 @@ class PerformanceMonitor:
             drives=self._read_drives(),
             sync_tasks=sync_tasks,
             cloud_apps=self._read_cloud_apps(),
+            power_mode=power_mode,
+            cooling=cooling,
+            battery=battery,
         )
+
+    def set_aquasuite_export(self, value: str) -> None:
+        self._cooling.set_aquasuite_export(value)
+
+    def set_power_mode(self, mode: str) -> bool:
+        return _set_system_power_mode(mode)
 
     def run_sync_task(self, task_name: str) -> bool:
         if sys.platform != "win32":

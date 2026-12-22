@@ -147,6 +147,7 @@ class AppConfig:
     wallpaper_live: bool = False
     wallpaper_preset: str = "aurora"
     wallpaper_sync_lighting: bool = True
+    aquasuite_export: str = ""
     last_error: str = field(default="", init=False, repr=False)
     _preserve_invalid_file: bool = field(default=False, init=False, repr=False)
 
@@ -182,6 +183,7 @@ class AppConfig:
                 "wallpaper_live": bool(self.wallpaper_live),
                 "wallpaper_preset": self.wallpaper_preset,
                 "wallpaper_sync_lighting": bool(self.wallpaper_sync_lighting),
+                "aquasuite_export": str(self.aquasuite_export or "").strip()[:260],
                 "profiles": [asdict(p) for p in self.profiles],
             }
             CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +269,8 @@ class AppConfig:
                 elif raw_wp_preset == "ripple":
                     raw_wp_preset = "orbit"
                 wallpaper_preset = raw_wp_preset if raw_wp_preset in WALLPAPER_PRESET_CHOICES else "aurora"
+                raw_aquasuite = raw.get("aquasuite_export", "")
+                aquasuite_export = raw_aquasuite.strip()[:260] if isinstance(raw_aquasuite, str) else ""
                 return cls(
                     active_profile_index=idx,
                     rgb_enabled=_boolean(raw.get("rgb_enabled"), True),
@@ -287,6 +291,7 @@ class AppConfig:
                     wallpaper_live=_boolean(raw.get("wallpaper_live"), False),
                     wallpaper_preset=wallpaper_preset,
                     wallpaper_sync_lighting=_boolean(raw.get("wallpaper_sync_lighting"), True),
+                    aquasuite_export=aquasuite_export,
                 )
             except (OSError, ValueError, TypeError) as exc:
                 cfg = cls()

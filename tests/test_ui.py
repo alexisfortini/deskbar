@@ -18,7 +18,8 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from deskbar.audio_bt import AudioDeviceItem
 from deskbar.display_power import MonitorInfo
 from deskbar.network import Adapter
-from deskbar.performance import DriveStats, PerformanceSnapshot, SyncTaskInfo
+from deskbar.cooling import CoolingSensor, CoolingSnapshot
+from deskbar.performance import BatteryStats, DriveStats, GpuStats, PerformanceSnapshot, SyncTaskInfo
 from deskbar.presets import PRESETS
 from deskbar.system_cleaner import BloatwareStats
 from deskbar.ui import parse_hotkey
@@ -234,6 +235,118 @@ class UITests(unittest.TestCase):
         first_btn = self.window._sync_task_buttons["Project_Sync"]
         self.window._perf_result(snap2, False)
         self.assertIs(self.window._sync_task_buttons["Project_Sync"], first_btn)
+
+    def test_power_mode_switcher_and_readonly_cooling_subview(self):
+        snap = PerformanceSnapshot(
+            "CPU",
+            18,
+            8,
+            4.2,
+            None,
+            16.0,
+            32.0,
+            50,
+            [
+                DriveStats("C:", "System", 420.0, 1024.0, 604.0, 41),
+                DriveStats("D:", "Work", 810.0, 2048.0, 1238.0, 40),
+                DriveStats("E:", "Backup", 640.0, 2048.0, 1408.0, 31),
+            ],
+            [
+                SyncTaskInfo("Project_Sync", "Project Sync", "Today", True, 0),
+                SyncTaskInfo("Drive_Backup", "Drive Backup", "Yesterday", True, 0),
+            ],
+            ["OneDrive", "Dropbox"],
+            power_mode="balanced",
+            cooling=CoolingSnapshot(
+                sensors=(
+                    CoolingSensor("Coolant", "coolant", 31.4, "°C", "aquasuite"),
+                    CoolingSensor("Flow", "flow", 142.0, "L/h", "aquasuite"),
+                    CoolingSensor("Pump", "pump", 2850.0, "RPM", "aquasuite"),
+                    CoolingSensor("GPU Fan 1", "fan", 1240.0, "RPM", "NVML", percent=42),
+                ),
+                sources=("aquasuite", "NVML"),
+            ),
+        )
+        self.window.perf_mgr.set_power_mode.return_value = True
+        self.window._open_page(1)
+        self.window._perf_result(snap, False)
+        self.app.processEvents()
+
+        # Verify zero vertical scrollbar on Performance tab even with full content
+        perf_scroll = self.window.stack.widget(1)
+        self.assertEqual(perf_scroll.verticalScrollBar().maximum(), 0)
+
+        # Minimal cooling strip shows liquid loop summary
+        self.assertTrue(self.window.cooling_row.isVisible())
+        self.assertIn("31.4°C", self.window.cooling_summary_label.text())
+        self.assertIn("142 L/h", self.window.cooling_summary_label.text())
+
+        # Clicking cooling strip opens read-only Cooling sub-view; Esc returns
+        QTest.mouseClick(self.window.cooling_row, Qt.MouseButton.LeftButton)
+        self.app.processEvents()
+        self.assertEqual(self.window.perf_stack.currentIndex(), 1)
+        self.assertTrue(self.window.cooling_liquid_card.isVisible())
+        self.assertTrue(self.window.cooling_fans_card.isVisible())
+        QTest.keyClick(self.window, Qt.Key.Key_Escape)
+        self.app.processEvents()
+        self.assertEqual(self.window.perf_stack.currentIndex(), 0)
+
+        # Power mode click applies & reverts cleanly on failure
+        if sys.platform == "win32":
+            self.assertTrue(self.window.power_mode_seg.isVisible())
+            self.assertTrue(self.window.power_mode_buttons[1].isChecked())
+            QTest.mouseClick(self.window.power_mode_buttons[0], Qt.MouseButton.LeftButton)
+            self.settle()
+            self.window.perf_mgr.set_power_mode.assert_called_with("efficiency")
+            self.assertTrue(self.window.power_mode_buttons[0].isChecked())
+
+            self.window.perf_mgr.set_power_mode.return_value = False
+            QTest.mouseClick(self.window.power_mode_buttons[2], Qt.MouseButton.LeftButton)
+            self.settle()
+            self.assertTrue(self.window.power_mode_buttons[0].isChecked())
+
+    def test_battery_badge_tray_tooltip_and_refresh_rate_controls(self):
+        # Desktop (no battery) hides battery badge
+        desk_snap = PerformanceSnapshot(
+            "CPU", 22, 8, 4.0, GpuStats("Sample GPU", 35, 4.0, 16.0, 54), 12.0, 32.0, 38,
+            [DriveStats("C:", "System", 400.0, 1000.0, 600.0, 40)], [], [],
+            cooling=CoolingSnapshot(sensors=(CoolingSensor("Coolant", "coolant", 31.2, "°C", "aquasuite"),), sources=("aquasuite",)),
+            battery=None,
+        )
+        self.window._perf_result(desk_snap, False)
+        self.assertFalse(self.window.battery_label.isVisible())
+        tip = self.window._tray_tooltip_text(awake=False)
+        self.assertIn("CPU 22%", tip)
+        self.assertIn("GPU 54°C", tip)
+        self.assertIn("Coolant 31.2°C", tip)
+
+        # Laptop shows battery badge and includes it in tooltip
+        self.window._open_page(1)
+        lap_snap = PerformanceSnapshot(
+            "CPU", 15, 8, 3.2, None, 10.0, 16.0, 62, [], [], [],
+            battery=BatteryStats(percent=84, plugged=False, secs_left=14400),
+        )
+        self.window._perf_result(lap_snap, False)
+        self.assertTrue(self.window.battery_label.isVisible())
+        self.assertIn("84%", self.window.battery_label.text())
+        self.assertIn("Bat 84%", self.window._tray_tooltip_text(awake=False))
+
+        # Refresh rate pill & command palette action
+        self.window._monitors[0].refresh_hz = 60
+        self.window._monitors[0].supported_refresh_rates = (60, 120, 144)
+        self.window.display_mgr.set_monitor_refresh_rate.return_value = True
+        self.window._open_page(0)
+        self.window._set_controls_subview("displays")
+        self.app.processEvents()
+        hz_btn = self.window._monitor_rows[0][6]
+        self.assertTrue(hz_btn.isVisible())
+        self.assertEqual(hz_btn.text(), "60 Hz")
+        cmd_labels = [lbl for lbl, _ in self.window._command_items()]
+        self.assertTrue(any("Refresh 144 Hz" in lbl for lbl in cmd_labels))
+        self.window._switch_monitor_refresh_rate(self.window._monitors[0].id, 144, self.window._monitors[0].name)
+        self.settle()
+        self.window.display_mgr.set_monitor_refresh_rate.assert_called_with(self.window._monitors[0].id, 144)
+        self.assertEqual(self.window._monitors[0].refresh_hz, 144)
 
     def test_brightness_uses_latest_debounced_value(self):
         self.window.display_mgr.set_brightness.return_value = True

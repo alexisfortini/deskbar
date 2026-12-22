@@ -25,7 +25,7 @@ flowchart TB
     UI --> Display["display_power.py<br/>Brightness, DDC/CI, CCD/CG scaling, Awake"]
     UI --> Audio["audio_bt.py<br/>CoreAudio, mic mute, BT & Win app mixer"]
     UI --> Network["network.py<br/>Throughput & Auto/Ethernet/Wi-Fi priority"]
-    UI --> Perf["performance.py<br/>CPU, GPU, RAM, drives, sync tasks"]
+    UI --> Perf["performance.py & cooling.py<br/>CPU, GPU, RAM, drives, Power Mode & read-only cooling"]
     UI --> Startup["startup.py & updater.py<br/>Login item & SHA-256 GitHub updater"]
 
     UI --> Hotkey["macos_hotkey.py (macOS)<br/>Win32 RegisterHotKey (Windows)"]
@@ -53,6 +53,7 @@ flowchart TB
 | `audio_bt.py` | Default output/input device switching, master & mic mute, Bluetooth audio connect/disconnect, and Windows per-app volume sessions. |
 | `backdrop.py` | Platform window styling: crisp opaque DWM rounded frame on Windows 11, native AppKit `NSVisualEffectView` vibrancy on macOS. |
 | `config.py` | Dataclass config schema (`~/.deskbar.json`) with atomic temp-file writes and corruption backup (`.invalid-*.json`). |
+| `cooling.py` | Windows 11 Power Mode overlay switcher (`powrprof.dll`, non-admin, BIOS-safe) and strictly read-only cooling telemetry aggregator (**aquasuite** XML/SHM, **Aqua Computer** passive HID, **HWiNFO64** SHM, **LHM/OHM** WMI, and NVML GPU fans). |
 | `display_power.py` | Monitor discovery, brightness (DDC/CI `DXVA2`, laptop `WMI`, macOS `DisplayServices`/optional `m1ddc`), input switching, HiDPI scaling (Windows CCD / macOS CoreGraphics), display sleep, and timed Keep Awake. |
 | `lamparray.py` | Windows Dynamic Lighting (`LampArray`) backend. |
 | `live_wallpaper.py` | Desktop embedding (`raised_24h2` / `WorkerW` on Windows, `CGWindowLevelForKey(18) - 1` on macOS), physical pixel mapping, and power management. |

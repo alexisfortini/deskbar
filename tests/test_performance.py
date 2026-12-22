@@ -7,14 +7,17 @@ import unittest
 from unittest.mock import Mock, patch
 
 from deskbar.performance import (
+    BatteryStats,
     GpuStats,
     PerformanceMonitor,
     clean_gpu_name,
     classify_sync_result,
     _detect_sync_tool,
+    format_battery_badge,
     format_bytes_gb,
     format_relative_time,
     friendly_task_name,
+    read_battery_stats,
 )
 
 
@@ -199,6 +202,54 @@ class PerformanceTests(unittest.TestCase):
             ):
                 mon._read_sync_tasks(force=False)
             com_mock.assert_called_once()
+
+    def test_gpu_stats_and_snapshot_cooling_defaults(self):
+        gpu = GpuStats("Sample GPU", 40, 4.0, 16.0, 58)
+        self.assertIsNone(gpu.fan_pct)
+        self.assertEqual(gpu.fan_rpms, ())
+        gpu_with_fans = GpuStats("Sample GPU", 40, 4.0, 16.0, 58, fan_pct=42, fan_rpms=(1240, 1260))
+        self.assertEqual(gpu_with_fans.fan_pct, 42)
+        self.assertEqual(gpu_with_fans.fan_rpms, (1240, 1260))
+
+        mon = PerformanceMonitor()
+        with (
+            patch.object(mon, "_read_gpu", return_value=gpu_with_fans),
+            patch.object(mon, "_read_drives", return_value=[]),
+            patch.object(mon, "_read_cloud_apps", return_value=[]),
+            patch.object(mon, "_read_sync_tasks", return_value=[]),
+            patch("deskbar.performance.read_power_mode", return_value="balanced"),
+            patch.object(mon._cooling, "read", wraps=mon._cooling.read) as cool_read,
+        ):
+            snap = mon.snapshot(include_sync=False, include_gpu=True)
+        self.assertEqual(snap.power_mode, "balanced")
+        cool_read.assert_called_once_with(gpu_fan_pct=42, gpu_fan_rpms=(1240, 1260), gpu_fan_source="NVML")
+        self.assertGreaterEqual(len(snap.cooling.sensors), 1)
+
+    def test_battery_stats_and_badge_formatting(self):
+        with patch("deskbar.performance.psutil.sensors_battery", return_value=None):
+            self.assertIsNone(read_battery_stats())
+            self.assertEqual(format_battery_badge(None), ("", ""))
+
+        with patch(
+            "deskbar.performance.psutil.sensors_battery",
+            return_value=SimpleNamespace(percent=84.4, power_plugged=False, secsleft=15600),
+        ):
+            bat = read_battery_stats()
+        self.assertEqual(bat, BatteryStats(percent=84, plugged=False, secs_left=15600))
+        short, tip = format_battery_badge(bat)
+        self.assertEqual(short, "84%")
+        self.assertIn("4h 20m", tip)
+
+        charging = BatteryStats(percent=62, plugged=True, secs_left=None)
+        c_short, c_tip = format_battery_badge(charging)
+        self.assertEqual(c_short, "⚡ 62%")
+        self.assertIn("Charging", c_tip)
+
+        if sys.platform == "win32":
+            mon = PerformanceMonitor()
+            with patch("deskbar.performance.ctypes.CDLL", side_effect=OSError("missing")):
+                self.assertEqual(mon._read_amd_adl_sensors(), (None, None, ()))
+                self.assertEqual(mon._read_intel_igcl_sensors(), (None, None, ()))
 
 
 if __name__ == "__main__":

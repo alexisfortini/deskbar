@@ -616,6 +616,31 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
             color: {t['muted']};
         }}
+        QPushButton[role="miniSegment"] {{
+            background: transparent;
+            border: none;
+            border-radius: 5px;
+            padding: 0px 7px;
+            font-size: 11px;
+            font-weight: 600;
+            color: {t['muted']};
+        }}
+        QPushButton[role="miniSegment"]:hover {{
+            color: {t['text']};
+        }}
+        QPushButton[role="miniSegment"]:pressed {{
+            color: {t['text']};
+        }}
+        QPushButton[role="miniSegment"]:checked {{
+            background: transparent;
+            border: none;
+            color: {t['text']};
+            font-weight: 600;
+        }}
+        QPushButton[role="miniSegment"]:disabled {{
+            background: transparent;
+            color: {t['muted']};
+        }}
         QPushButton[role="subtle"] {{
             background: {t['subtle']};
             border: 1px solid transparent;

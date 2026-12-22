@@ -1032,6 +1032,34 @@ class CleanerTests(unittest.TestCase):
         self.assertEqual(stats.msi_count, 2)
         self.assertEqual(stats.msi_mb, 20.0)
 
+    def test_msi_stop_is_lighting_only_and_preserves_cooling_service(self):
+        from deskbar.system_cleaner import MSI_LIGHTING_SERVICES, MSI_PROCESS_NAMES
+
+        self.assertNotIn("MSI_Center_Service", MSI_LIGHTING_SERVICES)
+        self.assertNotIn("MSI_Case_Service", MSI_LIGHTING_SERVICES)
+        self.assertNotIn("msi.centralserver.exe", MSI_PROCESS_NAMES)
+        self.assertNotIn("msi.terminalserver.exe", MSI_PROCESS_NAMES)
+        self.assertIn("LightKeeperService", MSI_LIGHTING_SERVICES)
+        self.assertIn("Mystic_Light_Service", MSI_LIGHTING_SERVICES)
+        self.assertIn("ledkeeper2.exe", MSI_PROCESS_NAMES)
+
+    def test_refresh_rate_normalization_and_macos_options(self):
+        from deskbar.display_power import build_macos_refresh_options, normalize_refresh_rates
+
+        self.assertEqual(normalize_refresh_rates([29, 30, 50, 59, 60, 119, 120, 144], current_hz=60), (30, 50, 60, 120, 144))
+        self.assertEqual(normalize_refresh_rates([59, 60], current_hz=59), (59, 60))
+
+        cur = (1920, 1080, 3840, 2160, 60.0, 0)
+        usable = [
+            (1920, 1080, 3840, 2160, 60.0, 0),
+            (1920, 1080, 3840, 2160, 120.0, 0),
+            (1280, 720, 2560, 1440, 60.0, 0),
+        ]
+        cur_hz, supported, spec_map = build_macos_refresh_options(usable, cur)
+        self.assertEqual(cur_hz, 60)
+        self.assertEqual(supported, (60, 120))
+        self.assertIn(120, spec_map)
+
 
 class GeneralizationTests(unittest.TestCase):
     def test_matches_preset_ignores_brightness(self):

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from deskbar.audio_bt import AppAudioSession, AudioDeviceItem
 from deskbar.config import AppConfig
 from deskbar.display_power import MonitorInfo, MonitorInput
+from deskbar.cooling import CoolingSensor, CoolingSnapshot
 from deskbar.network import Adapter
 from deskbar.performance import DriveStats, GpuStats, PerformanceSnapshot, SyncTaskInfo
 from deskbar.presets import PRESETS
@@ -45,6 +46,18 @@ def sample_performance_snapshot() -> PerformanceSnapshot:
             SyncTaskInfo("Drive_Backup", "Drive Backup", "Yesterday, 8:00 PM", True, 0, now - timedelta(days=1)),
         ],
         cloud_apps=["OneDrive", "Dropbox"],
+        power_mode="balanced",
+        cooling=CoolingSnapshot(
+            sensors=(
+                CoolingSensor("Coolant", "coolant", 31.4, "°C", "aquasuite"),
+                CoolingSensor("Flow", "flow", 142.0, "L/h", "aquasuite"),
+                CoolingSensor("Pump", "pump", 2850.0, "RPM", "aquasuite"),
+                CoolingSensor("Radiator Fans", "fan", 920.0, "RPM", "aquasuite"),
+                CoolingSensor("GPU Fan 1", "fan", 1240.0, "RPM", "NVML", percent=42),
+                CoolingSensor("GPU Fan 2", "fan", 1255.0, "RPM", "NVML", percent=42),
+            ),
+            sources=("aquasuite", "NVML"),
+        ),
     )
 
 
@@ -82,6 +95,8 @@ def make_window(app, dark: bool = True) -> DeskbarWindow:
             supported_scales=(100, 125, 150, 175, 200, 225, 250),
             recommended_scale=150,
             is_primary=True,
+            refresh_hz=120,
+            supported_refresh_rates=(60, 120, 144),
         ),
         MonitorInfo(
             "vcp:1",
@@ -194,6 +209,10 @@ if __name__ == "__main__":
             window._open_page(index)
             app.processEvents()
             window.grab().save(str(output / f"{tab}-{label_name}.png"))
+        window._open_page(1)
+        window._set_perf_subview("cooling")
+        app.processEvents()
+        window.grab().save(str(output / f"cooling-{label_name}.png"))
         window._open_page(0)
         window._set_app_mixer_open(True)
         app.processEvents()
@@ -202,4 +221,4 @@ if __name__ == "__main__":
         app.processEvents()
         window.grab().save(str(output / f"displays-{label_name}.png"))
         window.shutdown()
-    print("Rendered 10 Control Center previews (controls/app-mixer/displays/performance/settings in dark and light modes)")
+    print("Rendered 12 Control Center previews (controls/app-mixer/displays/performance/cooling/settings in dark and light modes)")

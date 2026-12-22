@@ -64,12 +64,12 @@ On AC power, Live targets 30 frames per second at up to 3840 pixels wide. On bat
 | --- | --- | --- |
 | **Flyout & Backdrop** | Crisp opaque obsidian/light frame, DWM rounded corners, ClearType | Native AppKit `NSVisualEffectView` vibrancy & rounded shadow |
 | **Display Brightness & Input** | External DDC/CI (`DXVA2`) + laptop `WMI` + monitor input switching | Built-in `DisplayServices` + external DDC/CI via optional `m1ddc` |
-| **HiDPI Display Scaling** | Native Windows DisplayConfig (`CCD`) API — instant apply, multi-monitor | Native `CoreGraphics` display mode switching |
+| **HiDPI Scaling & Refresh Rate** | Native Windows DisplayConfig (`CCD`) scaling + `DEVMODEW` refresh rate switching | Native `CoreGraphics` scaling + refresh rate switching |
 | **Keep Awake & Sleep** | One-click sleep + timed **`30m` / `1h` / `2h`** keep-awake | One-click sleep + timed **`30m` / `1h` / `2h`** (`caffeinate -di`) |
 | **Audio & Bluetooth** | CoreAudio default output/input, mic mute, BT audio toggle, **Apps ▾** per-app mixer | Pure CoreAudio switching (optional `SwitchAudioSource`), mic mute, BT via optional `blueutil` |
 | **Network Telemetry & Routing** | `GetIfTable2` throughput sparkline + **Auto / Ethernet / Wi-Fi** priority | `networksetup` + `ifconfig` + `SPAirPortDataType` link speeds & priority |
-| **Performance Telemetry** | CPU, GPU (`NVML`/`DXGI`/`PDH`), RAM, clickable drives, Task Scheduler sync tasks, cloud status | CPU, non-root `ioreg` `IOAccelerator` GPU, unified RAM, clickable drives (`/System/Volumes/Data`), cloud status |
-| **RGB Lighting** | `LampArray`, Razer/MSI HID, optional **OpenRGB SDK** (`127.0.0.1:6742`), smart sleep/wake, conflict takeover | Automatically hidden when no compatible hardware is attached |
+| **Performance Telemetry** | CPU, GPU (`NVML`/`AMD ADL`/`Intel IGCL`/`DXGI`/`PDH`), RAM, clickable drives, Task Scheduler sync tasks, cloud status, laptop battery, Windows Power Mode (**Quiet / Balanced / Boost**), **read-only Cooling & Liquid Loop** (NVML, **aquasuite**, **Aqua Computer HID**, HWiNFO64, LHM/OHM), live tray tooltip | CPU, non-root `ioreg` `IOAccelerator` GPU, unified RAM, clickable drives (`/System/Volumes/Data`), cloud status, MacBook battery, live menu bar tooltip |
+| **RGB Lighting** | `LampArray`, Razer/MSI HID, optional **OpenRGB SDK** (`127.0.0.1:6742`), smart sleep/wake, lighting-only vendor stop (keeps MSI Center cooling intact) | Automatically hidden when no compatible hardware is attached |
 | **Live & 4K Wallpapers** | 6 GLSL 3.3 Core shaders (live behind desktop icons or static 4K PNG) | 6 GLSL 3.3 Core shaders (live at desktop level or static 4K PNG) |
 | **Global Hotkey & Palette** | Customizable `Ctrl+Shift+Space` + `Ctrl+K` command bar | Carbon `RegisterEventHotKey` (no Accessibility permission needed) + `⌘K` |
 | **Launch at Sign-In** | HKCU Registry Run key + optional `--boot-light` | `LaunchAgent` plist (`~/Library/LaunchAgents`) |
@@ -96,12 +96,12 @@ On AC power, Live targets 30 frames per second at up to 3840 pixels wide. On bat
 ## 📦 Download & Install
 
 ### Windows 11
-1. Download **`Deskbar-Setup-0.4.0.exe`** (or portable **`Deskbar-Windows-x64.zip`**) from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS.txt`.
-2. Run **`Deskbar-Setup-0.4.0.exe`** — no admin privileges required. Supports in-place updates from **Settings → Deskbar v0.4.0**.
+1. Download **`Deskbar-Setup-0.5.0.exe`** (or portable **`Deskbar-Windows-x64.zip`**) from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS.txt`.
+2. Run **`Deskbar-Setup-0.5.0.exe`** — no admin privileges required. Supports in-place updates from **Settings → Deskbar v0.5.0**.
 3. **SmartScreen note:** Because the installer is currently unsigned, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** after verifying the SHA-256 hash.
 
 ### macOS (Apple Silicon / Intel)
-1. Download **`Deskbar-0.4.0-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS-macOS.txt`.
+1. Download **`Deskbar-0.5.0-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS-macOS.txt`.
 2. Open the `.dmg`, drag **Deskbar.app** into **Applications**, and launch it. Deskbar runs as a menu-bar-only app (`LSUIElement=true`) with an adaptive light/dark template icon.
 3. **Gatekeeper note:** Local/CI builds without an Apple Developer ID are ad-hoc signed. If macOS blocks first launch, right-click **Deskbar.app → Open** (or run `xattr -dr com.apple.quarantine /Applications/Deskbar.app`) after verifying the SHA-256 hash.
 4. **Optional Homebrew helpers** (not required for core features):

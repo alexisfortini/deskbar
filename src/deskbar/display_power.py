@@ -82,6 +82,148 @@ class MonitorInfo:
     scale_id: str = ""
     is_primary: bool = False
     brightness_supported: bool = True
+    refresh_hz: Optional[int] = None
+    supported_refresh_rates: tuple[int, ...] = ()
+
+
+def normalize_refresh_rates(rates, current_hz: Optional[int] = None) -> tuple[int, ...]:
+    """Filter unique display refresh rates (>=24 Hz) and drop NTSC hz-1 duplicates."""
+    raw = {int(r) for r in rates if r is not None and int(r) >= 24}
+    if not raw:
+        return ()
+    cur = int(current_hz) if current_hz is not None else None
+    cleaned = [
+        hz for hz in sorted(raw)
+        if not ((hz + 1) in raw and hz != cur)
+    ]
+    return tuple(cleaned)
+
+
+if sys.platform == "win32":
+    _ENUM_CURRENT_SETTINGS = 0xFFFFFFFF
+    _DM_DISPLAYFREQUENCY = 0x00400000
+    _CDS_UPDATEREGISTRY = 0x00000001
+
+    class _DevModeW(ctypes.Structure):
+        _fields_ = [
+            ("dmDeviceName", wintypes.WCHAR * 32),
+            ("dmSpecVersion", wintypes.WORD),
+            ("dmDriverVersion", wintypes.WORD),
+            ("dmSize", wintypes.WORD),
+            ("dmDriverExtra", wintypes.WORD),
+            ("dmFields", wintypes.DWORD),
+            ("dmPositionX", wintypes.LONG),
+            ("dmPositionY", wintypes.LONG),
+            ("dmDisplayOrientation", wintypes.DWORD),
+            ("dmDisplayFixedOutput", wintypes.DWORD),
+            ("dmColor", ctypes.c_short),
+            ("dmDuplex", ctypes.c_short),
+            ("dmYResolution", ctypes.c_short),
+            ("dmTTOption", ctypes.c_short),
+            ("dmCollate", ctypes.c_short),
+            ("dmFormName", wintypes.WCHAR * 32),
+            ("dmLogPixels", wintypes.WORD),
+            ("dmBitsPerPel", wintypes.DWORD),
+            ("dmPelsWidth", wintypes.DWORD),
+            ("dmPelsHeight", wintypes.DWORD),
+            ("dmDisplayFlags", wintypes.DWORD),
+            ("dmDisplayFrequency", wintypes.DWORD),
+            ("dmICMMethod", wintypes.DWORD),
+            ("dmICMIntent", wintypes.DWORD),
+            ("dmMediaType", wintypes.DWORD),
+            ("dmDitherType", wintypes.DWORD),
+            ("dmReserved1", wintypes.DWORD),
+            ("dmReserved2", wintypes.DWORD),
+            ("dmPanningWidth", wintypes.DWORD),
+            ("dmPanningHeight", wintypes.DWORD),
+        ]
+
+    def _probe_win32_refresh_rates(gdi_device: str) -> tuple[Optional[int], tuple[int, ...]]:
+        if not gdi_device:
+            return None, ()
+        try:
+            u32 = ctypes.WinDLL("user32.dll")
+            u32.EnumDisplaySettingsExW.argtypes = [
+                wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(_DevModeW), wintypes.DWORD
+            ]
+            u32.EnumDisplaySettingsExW.restype = wintypes.BOOL
+            cur = _DevModeW(dmSize=ctypes.sizeof(_DevModeW))
+            if not u32.EnumDisplaySettingsExW(gdi_device, _ENUM_CURRENT_SETTINGS, ctypes.byref(cur), 0):
+                return None, ()
+            cur_hz = int(cur.dmDisplayFrequency) if cur.dmDisplayFrequency >= 24 else None
+            rates: set[int] = set()
+            if cur_hz is not None:
+                rates.add(cur_hz)
+            idx = 0
+            while idx < 512:
+                m = _DevModeW(dmSize=ctypes.sizeof(_DevModeW))
+                if not u32.EnumDisplaySettingsExW(gdi_device, idx, ctypes.byref(m), 0):
+                    break
+                if (m.dmPelsWidth, m.dmPelsHeight, m.dmBitsPerPel) == (
+                    cur.dmPelsWidth, cur.dmPelsHeight, cur.dmBitsPerPel
+                ) and m.dmDisplayFrequency >= 24:
+                    rates.add(int(m.dmDisplayFrequency))
+                idx += 1
+            return cur_hz, normalize_refresh_rates(rates, current_hz=cur_hz)
+        except Exception:
+            return None, ()
+
+    def _set_win32_refresh_rate(gdi_device: str, hz: int) -> bool:
+        if not gdi_device or hz < 24:
+            return False
+        u32 = ctypes.WinDLL("user32.dll")
+        u32.EnumDisplaySettingsExW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(_DevModeW), wintypes.DWORD
+        ]
+        u32.EnumDisplaySettingsExW.restype = wintypes.BOOL
+        u32.ChangeDisplaySettingsExW.argtypes = [
+            wintypes.LPCWSTR, ctypes.POINTER(_DevModeW), wintypes.HWND, wintypes.DWORD, ctypes.c_void_p
+        ]
+        u32.ChangeDisplaySettingsExW.restype = ctypes.c_long
+        cur = _DevModeW(dmSize=ctypes.sizeof(_DevModeW))
+        if not u32.EnumDisplaySettingsExW(gdi_device, _ENUM_CURRENT_SETTINGS, ctypes.byref(cur), 0):
+            return False
+        best: Optional[_DevModeW] = None
+        idx = 0
+        while idx < 512:
+            m = _DevModeW(dmSize=ctypes.sizeof(_DevModeW))
+            if not u32.EnumDisplaySettingsExW(gdi_device, idx, ctypes.byref(m), 0):
+                break
+            if (m.dmPelsWidth, m.dmPelsHeight, m.dmBitsPerPel) == (
+                cur.dmPelsWidth, cur.dmPelsHeight, cur.dmBitsPerPel
+            ):
+                freq = int(m.dmDisplayFrequency)
+                if freq == hz:
+                    best = m
+                    break
+                if freq == hz - 1 and best is None:
+                    best = m
+            idx += 1
+        target_mode = best if best is not None else cur
+        if best is None:
+            target_mode.dmDisplayFrequency = int(hz)
+        target_mode.dmSize = ctypes.sizeof(_DevModeW)
+        target_mode.dmFields |= _DM_DISPLAYFREQUENCY
+        rc = int(u32.ChangeDisplaySettingsExW(gdi_device, ctypes.byref(target_mode), None, _CDS_UPDATEREGISTRY, None))
+        return rc == 0
+
+
+def build_macos_refresh_options(
+    usable_modes: list[tuple[int, int, int, int, float, int]],
+    current_tuple: tuple[int, int, int, int, float, int],
+) -> tuple[Optional[int], tuple[int, ...], dict[int, tuple[int, int, int, int, float]]]:
+    """Extract supported integer refresh rates for the current macOS logical/pixel resolution."""
+    cw, ch, cpw, cph, chz, _ = current_tuple
+    cur_hz = int(round(chz)) if chz >= 24.0 else None
+    spec_map: dict[int, tuple[int, int, int, int, float]] = {}
+    for w, h, pw, ph, hz, _flags in usable_modes:
+        if (w, h, pw, ph) != (cw, ch, cpw, cph) or hz < 24.0:
+            continue
+        r_hz = int(round(hz))
+        if r_hz not in spec_map or abs(hz - r_hz) < abs(spec_map[r_hz][4] - r_hz):
+            spec_map[r_hz] = (w, h, pw, ph, hz)
+    supported = normalize_refresh_rates(spec_map.keys(), current_hz=cur_hz)
+    return cur_hz, supported, spec_map
 
 
 QDC_ONLY_ACTIVE_PATHS = 0x00000002
@@ -922,6 +1064,36 @@ def _macos_query_scales(
         cf.CFRelease(cur_ref)
 
 
+def _macos_query_refresh_rates(cg_id: int) -> tuple[Optional[int], tuple[int, ...], dict[int, tuple[int, int, int, int, float]]]:
+    cg = _mac_cg()
+    cf = _mac_cf()
+    cur_ref = cg.CGDisplayCopyDisplayMode(ctypes.c_uint32(cg_id))
+    if not cur_ref:
+        return None, (), {}
+    opts = None
+    modes_ref = None
+    try:
+        cur_tuple = _macos_mode_tuple(cg, cur_ref)
+        opts = _macos_mode_opts(cg, cf)
+        modes_ref = cg.CGDisplayCopyAllDisplayModes(ctypes.c_uint32(cg_id), opts)
+        if not modes_ref:
+            return None, (), {}
+        count = int(cf.CFArrayGetCount(modes_ref))
+        usable: list[tuple[int, int, int, int, float, int]] = []
+        for i in range(count):
+            m = cf.CFArrayGetValueAtIndex(modes_ref, i)
+            if not m or not cg.CGDisplayModeIsUsableForDesktopGUI(m):
+                continue
+            usable.append(_macos_mode_tuple(cg, m))
+        return build_macos_refresh_options(usable, cur_tuple)
+    finally:
+        if modes_ref:
+            cf.CFRelease(modes_ref)
+        if opts:
+            cf.CFRelease(opts)
+        cf.CFRelease(cur_ref)
+
+
 def _macos_set_display_scale(cg_id: int, spec: tuple[int, int, int, int, float]) -> bool:
     cg = _mac_cg()
     cf = _mac_cf()
@@ -1021,6 +1193,7 @@ class DisplayPowerManager:
         self._monitors: list[MonitorInfo] = []
         self._display_scales: list[DisplayScaleInfo] = []
         self._macos_scale_specs: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
+        self._macos_refresh_specs: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
         self._macos_m1ddc_map: dict[int, int] = {}
         self._monitor_count: int = 0
         self._caffeinate_proc: Optional[subprocess.Popen] = None
@@ -1054,6 +1227,7 @@ class DisplayPowerManager:
         m1_by_name = {n.lower(): idx for idx, n in m1_displays}
         monitors_out: list[MonitorInfo] = []
         scale_specs: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
+        refresh_specs: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
         m1_map: dict[int, int] = {}
         readings: list[int] = []
         ext_cursor = 0
@@ -1093,6 +1267,12 @@ class DisplayPowerManager:
                 cur_pct, rec_pct, supported, spec_map = None, None, (), {}
             for pct, spec in spec_map.items():
                 scale_specs[(cg_id, pct)] = spec
+            try:
+                cur_hz, supported_hz, hz_spec_map = _macos_query_refresh_rates(cg_id)
+            except Exception:
+                cur_hz, supported_hz, hz_spec_map = None, (), {}
+            for r_hz, spec in hz_spec_map.items():
+                refresh_specs[(cg_id, r_hz)] = spec
             if brightness_ok:
                 readings.append(brightness_pct)
             monitors_out.append(
@@ -1108,12 +1288,15 @@ class DisplayPowerManager:
                     scale_id=f"macos-cg:{cg_id}",
                     is_primary=is_primary,
                     brightness_supported=brightness_ok,
+                    refresh_hz=cur_hz,
+                    supported_refresh_rates=supported_hz,
                 )
             )
         monitors_out.sort(key=lambda m: (0 if m.is_primary else 1, m.name.lower()))
         with self._brightness_lock:
             self._monitors = monitors_out
             self._macos_scale_specs = scale_specs
+            self._macos_refresh_specs = refresh_specs
             self._macos_m1ddc_map = m1_map
             self._monitor_count = len(monitors_out)
             if readings:
@@ -1329,7 +1512,76 @@ class DisplayPowerManager:
         with self._brightness_lock:
             self._display_scales = list(scales)
             base = [MonitorInfo(**vars(m)) for m in self._monitors]
-        return self._merge_monitor_scales(base, scales)
+        merged = self._merge_monitor_scales(base, scales)
+        for mon in merged:
+            if mon.gdi_device:
+                cur_hz, supported_hz = _probe_win32_refresh_rates(mon.gdi_device)
+                mon.refresh_hz = cur_hz
+                mon.supported_refresh_rates = supported_hz
+        return merged
+
+    def set_monitor_refresh_rate(self, monitor_id: Optional[str], refresh_hz: int) -> bool:
+        if sys.platform == "darwin":
+            try:
+                hz = int(refresh_hz)
+                with self._brightness_lock:
+                    monitors = list(self._monitors)
+                    specs = dict(self._macos_refresh_specs)
+                if not monitors:
+                    monitors = self._probe_macos_monitors()
+                    with self._brightness_lock:
+                        specs = dict(self._macos_refresh_specs)
+                target = (
+                    next((m for m in monitors if m.is_primary), monitors[0])
+                    if (not monitor_id and monitors)
+                    else next((m for m in monitors if m.id == monitor_id or m.scale_id == monitor_id), None)
+                )
+                if target is None:
+                    raise OSError(f"Display {monitor_id!r} not found")
+                spec = specs.get((target.display_index, hz))
+                if spec is None:
+                    raise OSError(f"Refresh rate {hz} Hz is unavailable for {target.name}")
+                if not _macos_set_display_scale(target.display_index, spec):
+                    raise OSError(f"macOS rejected {hz} Hz for {target.name}")
+                with self._brightness_lock:
+                    for m in self._monitors:
+                        if m.id == target.id:
+                            m.refresh_hz = hz
+                self.last_error = ""
+                return True
+            except Exception as exc:
+                self.last_error = f"Refresh rate change failed: {exc}"
+                return False
+        if sys.platform != "win32":
+            return False
+        try:
+            hz = int(refresh_hz)
+            scales = _native_ccd_probe()
+            with self._brightness_lock:
+                if scales:
+                    self._display_scales = list(scales)
+                else:
+                    scales = list(self._display_scales)
+                monitors = list(self._monitors)
+            merged = self._merge_monitor_scales(monitors, scales)
+            target = (
+                next((m for m in merged if m.is_primary), merged[0])
+                if (not monitor_id and merged)
+                else next((m for m in merged if m.id == monitor_id or m.scale_id == monitor_id), None)
+            )
+            if target is None or not target.gdi_device:
+                raise OSError(f"Display {monitor_id!r} not found")
+            if not _set_win32_refresh_rate(target.gdi_device, hz):
+                raise OSError(f"Windows rejected {hz} Hz for {target.name}")
+            with self._brightness_lock:
+                for m in self._monitors:
+                    if m.id == target.id or (m.gdi_device and m.gdi_device.lower() == target.gdi_device.lower()):
+                        m.refresh_hz = hz
+            self.last_error = ""
+            return True
+        except Exception as exc:
+            self.last_error = f"Refresh rate change failed: {exc}"
+            return False
 
     def set_monitor_scale(self, monitor_id: Optional[str], scale_percent: int) -> bool:
         if sys.platform == "darwin":

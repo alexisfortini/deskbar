@@ -34,23 +34,13 @@ RAZER_PROCESS_NAMES = {
 
 MSI_PROCESS_NAMES = {
     "ledkeeper2.exe",
-    "msi.centralserver.exe",
-    "msi.terminalserver.exe",
-    "msi.true color.exe",
-    "msi_case_service.exe",
-    "msi_central_service.exe",
-    "msi_lan_manager_tool.exe",
     "mystic_light_service.exe",
     "lightkeeperservice.exe",
-    "msi.notifyserver.exe",
-    "msi.toastserver.exe",
 }
 
 MSI_LIGHTING_SERVICES = (
     "LightKeeperService",
     "Mystic_Light_Service",
-    "MSI_Center_Service",
-    "MSI_Case_Service",
 )
 RAZER_LIGHTING_SERVICES = (
     "RzActionSvc",
@@ -235,7 +225,7 @@ class SystemCleaner:
             svc_list = ", ".join("'" + s.replace("'", "''") + "'" for s in running_services)
             extra_procs: list[str] = []
             if include_msi:
-                extra_procs.extend(["'LEDKeeper2'", "'MSI.CentralServer'", "'MSI.TerminalServer'"])
+                extra_procs.extend(["'LEDKeeper2'"])
             if include_razer:
                 extra_procs.append("'RazerCentralService'")
             extra = (
