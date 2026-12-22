@@ -1232,7 +1232,10 @@ class PerformanceMonitor:
     ) -> PerformanceSnapshot:
         cpu_pct = max(0, min(100, int(round(psutil.cpu_percent(interval=None)))))
         cores = psutil.cpu_count(logical=False) or psutil.cpu_count(logical=True) or 1
-        freq = psutil.cpu_freq()
+        try:
+            freq = psutil.cpu_freq()
+        except (FileNotFoundError, OSError, NotImplementedError, RuntimeError):
+            freq = None
         freq_ghz = round(freq.current / 1000.0, 1) if freq and freq.current else None
         vm = psutil.virtual_memory()
         if include_gpu:

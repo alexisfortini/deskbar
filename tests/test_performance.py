@@ -251,6 +251,20 @@ class PerformanceTests(unittest.TestCase):
                 self.assertEqual(mon._read_amd_adl_sensors(), (None, None, ()))
                 self.assertEqual(mon._read_intel_igcl_sensors(), (None, None, ()))
 
+    def test_snapshot_tolerates_cpu_freq_errors_on_apple_silicon(self):
+        mon = PerformanceMonitor()
+        for exc in (FileNotFoundError("no cpufreq"), OSError("unsupported"), NotImplementedError(), RuntimeError("pmgr")):
+            with (
+                self.subTest(exc=type(exc).__name__),
+                patch("deskbar.performance.psutil.cpu_freq", side_effect=exc),
+                patch.object(mon, "_read_drives", return_value=[]),
+                patch.object(mon, "_read_cloud_apps", return_value=[]),
+                patch.object(mon, "_read_sync_tasks", return_value=[]),
+                patch.object(mon._cooling, "read", return_value=mon._cooling.read(gpu_fan_pct=None, gpu_fan_rpms=())),
+            ):
+                snap = mon.snapshot(include_sync=False, include_gpu=False)
+            self.assertIsNone(snap.cpu_freq_ghz)
+
 
 if __name__ == "__main__":
     unittest.main()
