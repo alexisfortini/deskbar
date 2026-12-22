@@ -17,7 +17,7 @@ A calm, monochrome-first desktop flyout utility for **Windows 11** and **macOS**
 
 | Platform | Window Frame | Material / Depth | Typography |
 | --- | --- | --- | --- |
-| **Windows 11** | Crisp opaque canvas with DWM rounded corners & subtle border | Layered `#0B0D12` / `#13161E` (dark) and `#F2F4F7` / `#FFFFFF` (light) with `1px` top catchlight | `Segoe UI Variable Display` & `Segoe UI Variable Text` (ClearType-safe) |
+| **Windows 11** | Crisp opaque canvas with DWM rounded corners & subtle border | Layered `#0B0D12` / `#13161E` (dark) and `#EBEEF3` / `#FFFFFF` (light) with `1px` top catchlight | `Segoe UI Variable Display` & `Segoe UI Variable Text` (ClearType-safe) |
 | **macOS** | Borderless floating panel with native rounded corner mask & drop shadow | AppKit `NSVisualEffectView` vibrancy via `backdrop.py` | `SF Pro` (`NSFont` system font stack) at Retina `2.0×` DPR |
 
 ---
@@ -28,7 +28,7 @@ A calm, monochrome-first desktop flyout utility for **Windows 11** and **macOS**
 
 | Token | Dark (Default) | Light | Role |
 | --- | --- | --- | --- |
-| Background canvas | `#0B0D12` | `#F2F4F7` | Primary flyout canvas |
+| Background canvas | `#0B0D12` | `#EBEEF3` | Primary flyout canvas |
 | Elevated card | `#13161E` | `#FFFFFF` | Section cards with top catchlight |
 | Subtle fill | `#181C26` | `#EEF0F4` | Bento tiles, preset pills, segmented track |
 | Hover fill | `#202532` | `#E4E7EE` | Interactive hover surface |

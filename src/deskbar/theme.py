@@ -85,32 +85,32 @@ ACCENT_PRESETS: dict[str, dict[str, dict[str, str]]] = {
 }
 
 LIGHT_TOKENS = {
-    "bg": "#F2F4F7",
+    "bg": "#EBEEF3",
     "card": "#FFFFFF",
-    "card_border": "rgba(17, 24, 39, 0.08)",
-    "card_border_top": "rgba(17, 24, 39, 0.06)",
-    "subtle": "#EEF0F4",
-    "hover": "#E4E7EE",
-    "pressed": "#D8DCE6",
+    "card_border": "rgba(17, 24, 39, 0.09)",
+    "card_border_top": "rgba(255, 255, 255, 0.95)",
+    "subtle": "#E8ECF2",
+    "hover": "#DFE4EC",
+    "pressed": "#D3DAE6",
     "elevated": "#FFFFFF",
-    "bento": "#F6F7FA",
+    "bento": "#F5F7FA",
     "pill_bg": "rgba(17, 24, 39, 0.045)",
     "pill_border": "rgba(17, 24, 39, 0.09)",
     "border": "rgba(17, 24, 39, 0.09)",
     "border_top": "rgba(255, 255, 255, 0.90)",
-    "border_hairline": "#E2E4EA",
+    "border_hairline": "#E2E6EE",
     "border_elevated": "rgba(17, 24, 39, 0.15)",
     "scrim": "rgba(17, 24, 39, 0.22)",
     "toast_bg": "#FFFFFF",
     "toast_border": "rgba(17, 24, 39, 0.14)",
     "text": "#111827",
     "muted": "#4B5563",
-    "groove": "#E5E7EB",
-    "slider_fill": "#111827",
+    "groove": "#DDE3EC",
+    "slider_fill": "#FFFFFF",
     "handle_border": "#9CA3AF",
     "handle_fill": "#FFFFFF",
     "meter_fill": "#374151",
-    "sparkline": "#6B7280",
+    "sparkline": "#64748B",
     "track_off": "#CBD5E1",
     "segment_active": "#FFFFFF",
     "ok": "#16A34A",
@@ -136,7 +136,7 @@ DARK_TOKENS = {
     "pill_border": "rgba(255, 255, 255, 0.08)",
     "border": "rgba(255, 255, 255, 0.08)",
     "border_top": "rgba(255, 255, 255, 0.13)",
-    "border_hairline": "#20242E",
+    "border_hairline": "#232836",
     "border_elevated": "rgba(255, 255, 255, 0.15)",
     "scrim": "rgba(0, 0, 0, 0.44)",
     "toast_bg": "#191D28",
@@ -148,9 +148,9 @@ DARK_TOKENS = {
     "handle_border": "#D1D5DB",
     "handle_fill": "#FFFFFF",
     "meter_fill": "#CBD5E1",
-    "sparkline": "#9CA3AF",
+    "sparkline": "#94A3B8",
     "track_off": "#262933",
-    "segment_active": "#222736",
+    "segment_active": "#2B3245",
     "ok": "#22C55E",
     "warn": "#F59E0B",
     "error": "#F87171",
@@ -312,7 +312,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         body_font = "'.AppleSystemUIFont', 'Helvetica Neue'"
         display_font = "'.AppleSystemUIFont', 'Helvetica Neue'"
         root_bg = (
-            ("rgba(11, 13, 18, 0.78)" if dark else "rgba(242, 244, 247, 0.80)")
+            ("rgba(11, 13, 18, 0.78)" if dark else "rgba(235, 238, 243, 0.80)")
             if not high_contrast
             else t["bg"]
         )
@@ -369,6 +369,39 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             letter-spacing: 0.15px;
             color: {t['muted']};
         }}
+        QLabel[role="metricLabel"] {{
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.35px;
+            color: {t['muted']};
+        }}
+        QLabel[role="metricHero"] {{
+            font-family: {display_font};
+            font-size: 17px;
+            font-weight: 600;
+            letter-spacing: -0.4px;
+            color: {t['text']};
+        }}
+        QLabel[role="metricSub"] {{
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0.1px;
+            color: {t['muted']};
+        }}
+        QLabel[role="settingDesc"] {{
+            font-size: 11px;
+            letter-spacing: 0.1px;
+            color: {t['muted']};
+        }}
+        QLabel[role="kbdCap"] {{
+            font-size: 10px;
+            font-weight: 600;
+            color: {t['muted']};
+            background: {t['subtle']};
+            border: 1px solid {t['border']};
+            border-radius: 4px;
+            padding: 0px 4px;
+        }}
         QLabel#ErrorBar {{
             background: {t['error_soft']};
             border: 1px solid {t['error_border']};
@@ -421,6 +454,12 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QFrame[role="vdivider"] {{
             background: {t['border']};
+            border: none;
+            min-width: 1px;
+            max-width: 1px;
+        }}
+        QFrame[role="headerVDivider"] {{
+            background: {t['border_elevated']};
             border: none;
             min-width: 1px;
             max-width: 1px;
@@ -514,7 +553,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
             border: none;
             border-radius: 7px;
-            padding: 3px 0px;
+            padding: 2px 0px;
             text-align: left;
         }}
         QPushButton[role="driveRow"]:hover {{
@@ -675,9 +714,18 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QPushButton[role="chipToggle"]:checked {{
             background: {t['accent_soft']};
-            border: 1px solid {t['accent']};
-            color: {t['text']};
+            border: 1px solid {t['accent_border']};
+            color: {t['accent']};
             font-weight: 600;
+        }}
+        QPushButton[role="syncRunning"], QPushButton[role="syncRunning"]:disabled {{
+            background: {t['accent_soft']};
+            border: 1px solid {t['accent_border']};
+            border-radius: 7px;
+            padding: 4px 8px;
+            font-size: 12px;
+            font-weight: 600;
+            color: {t['accent']};
         }}
         QPushButton[role="ghost"], QPushButton[role="dangerGhost"] {{
             background: transparent;
@@ -843,6 +891,22 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             border-color: transparent;
             color: {t['muted']};
         }}
+        QPushButton[role="valuePill"] {{
+            background: {t['pill_bg']};
+            border: 1px solid {t['pill_border']};
+            border-radius: 6px;
+            padding: 1px 6px;
+            font-size: 11px;
+            font-weight: 600;
+            color: {t['muted']};
+        }}
+        QPushButton[role="valuePill"]:hover {{
+            background: {t['hover']};
+            color: {t['text']};
+        }}
+        QPushButton[role="valuePill"]:pressed {{
+            background: {t['pressed']};
+        }}
         QPushButton[role="footerLink"] {{
             background: transparent;
             border: 1px solid transparent;
@@ -863,6 +927,22 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QPushButton[role="footerLink"]:disabled {{
             color: {t['muted']};
             background: transparent;
+        }}
+        QPushButton[role="footerLink"][updateAvailable="true"] {{
+            color: {t['accent']};
+            font-weight: 600;
+        }}
+        QPushButton[role="cmdHintBtn"] {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 5px;
+            padding: 0px;
+        }}
+        QPushButton[role="cmdHintBtn"]:hover {{
+            background: {t['subtle']};
+        }}
+        QPushButton[role="cmdHintBtn"]:pressed {{
+            background: {t['pressed']};
         }}
         QPushButton[role="toastUndo"] {{
             background: transparent;

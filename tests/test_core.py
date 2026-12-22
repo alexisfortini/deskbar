@@ -555,7 +555,10 @@ class RGBTests(unittest.TestCase):
 
     def test_five_new_full_spectrum_presets_are_distinct_calm_and_round_trip(self):
         # 1. Exact order and untouched PRESETS[0] ("Spectrum").
-        self.assertEqual([p.name for p in PRESETS], ["Spectrum", "Aurora", "Eclipse", "Ripple", "Prism", "Starlight"])
+        self.assertEqual([p.name for p in PRESETS], ["Spectrum", "Aurora", "Eclipse", "Orbit", "Prism", "Starlight"])
+        legacy_ripple = copy.deepcopy(PRESETS[3])
+        legacy_ripple.name = "Ripple"
+        self.assertTrue(matches_preset(legacy_ripple, PRESETS[3]))
         self.assertEqual(PRESETS[0].effect, "spectrum_cycle")
         self.assertEqual(PRESETS[0].speed, 0.06)
         self.assertEqual(PRESETS[0].spread, 0)
@@ -582,7 +585,7 @@ class RGBTests(unittest.TestCase):
             fan_frames_at_t42[preset.name] = fans
             kb_floor = min(max(rgb) for rgb in sum(kb, []))
             self.assertGreaterEqual(kb_floor, 50, f"{preset.name} keyboard keys should stay legible ({kb_floor})")
-            if preset.name in {"Ripple", "Eclipse", "Prism", "Starlight"}:
+            if preset.name in {"Orbit", "Eclipse", "Prism", "Starlight"}:
                 self.assertGreaterEqual(kb_floor, 65, f"{preset.name} keyboard floor should be >= 65 ({kb_floor})")
 
             if idx == 0:

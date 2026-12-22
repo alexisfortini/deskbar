@@ -532,6 +532,8 @@ class PresetTile(QPushButton):
         else:
             border_col = _token_color(t["border_elevated"] if self._hover > 0.35 else t["border_hairline"])
             p.setPen(QPen(border_col, 1.0))
+        if self.hasFocus():
+            p.setPen(QPen(_token_color(t["accent"]), 1.4))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(rect, 8.0, 8.0)
         p.end()
@@ -555,7 +557,7 @@ class WallpaperTile(QPushButton):
         self._hover_spring = SpringValue(0.0, response=0.12, parent=self, epsilon=0.01)
         self._hover_spring.value_changed.connect(self._on_hover)
         self.setCheckable(True)
-        self.setFixedHeight(24)
+        self.setFixedHeight(30)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName(f"{label_text} wallpaper")
@@ -603,8 +605,16 @@ class WallpaperTile(QPushButton):
             self._preview_key = key
         p.drawPixmap(0, 0, self._preview)
 
-        scrim_col = QColor(6, 8, 14, 108) if self.dark else QColor(255, 255, 255, 118)
-        p.fillRect(rect, scrim_col)
+        scrim = QRadialGradient(rect.center(), max(1.0, rect.width() * 0.52))
+        if self.dark:
+            scrim.setColorAt(0.0, QColor(6, 8, 14, 138))
+            scrim.setColorAt(0.55, QColor(6, 8, 14, 72))
+            scrim.setColorAt(1.0, QColor(6, 8, 14, 16))
+        else:
+            scrim.setColorAt(0.0, QColor(255, 255, 255, 178))
+            scrim.setColorAt(0.55, QColor(255, 255, 255, 105))
+            scrim.setColorAt(1.0, QColor(255, 255, 255, 14))
+        p.fillRect(rect, scrim)
         if self._hover > 0.01 or self.isDown():
             lift_rgb = 255 if self.dark else 0
             lift = QColor(lift_rgb, lift_rgb, lift_rgb, 30 if self.isDown() else int(round(20 * self._hover)))
@@ -632,8 +642,13 @@ class WallpaperTile(QPushButton):
         p.restore()
 
         if self.hasFocus() or self.isChecked():
+            if self.isChecked():
+                inner_sep = QColor(0, 0, 0, 90) if self.dark else QColor(255, 255, 255, 150)
+                p.setPen(QPen(inner_sep, 1.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(rect.adjusted(1.0, 1.0, -1.0, -1.0), 6.0, 6.0)
             border_col = _token_color(t["accent"])
-            pen_w = 1.4 if self.isChecked() else 1.1
+            pen_w = 1.6 if self.isChecked() else 1.2
         else:
             border_col = _token_color(t["border_elevated"] if self._hover > 0.3 else t["border"])
             pen_w = 1.0
@@ -980,6 +995,14 @@ class ToggleSwitch(QAbstractButton):
         p.drawRoundedRect(QRectF(x, rect.top() + 2.7, thumb_w, thumb_d), thumb_d / 2.0, thumb_d / 2.0)
         p.setBrush(_lerp_color(QColor("#FFFFFF"), QColor(t["thumb_on"]), self._pos))
         p.drawRoundedRect(QRectF(x, rect.top() + 2.0, thumb_w, thumb_d), thumb_d / 2.0, thumb_d / 2.0)
+        if self.hasFocus():
+            focus_col = _token_color(t["accent"])
+            if self.isChecked():
+                focus_col = QColor(t["text"])
+                focus_col.setAlpha(180)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(focus_col, 1.4))
+            p.drawRoundedRect(rect.adjusted(-0.2, -0.2, 0.2, 0.2), rect.height() / 2.0, rect.height() / 2.0)
         p.end()
 
 
@@ -1084,9 +1107,27 @@ class TabBar(QWidget):
 
         if self._indicator_w > 0:
             pill = QRectF(self._indicator_x, 2.0, self._indicator_w, max(4.0, self.height() - 4.0))
-            p.setBrush(_token_color(t["segment_active"]))
-            p.setPen(QPen(_token_color(t["card_border_top"] if self.dark else t["border_hairline"]), 1))
-            p.drawRoundedRect(pill, 6.0, 6.0)
+            if not self.dark and not self.high_contrast:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(17, 24, 39, 18))
+                p.drawRoundedRect(pill.translated(0.0, 0.8), 6.0, 6.0)
+                p.setBrush(QColor("#FFFFFF"))
+                p.setPen(QPen(QColor(17, 24, 39, 28), 1.0))
+                p.drawRoundedRect(pill, 6.0, 6.0)
+            elif self.dark and not self.high_contrast:
+                p.setBrush(QColor(t["segment_active"]))
+                p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+                p.drawRoundedRect(pill, 6.0, 6.0)
+                p.setPen(QPen(QColor(255, 255, 255, 38), 1.0))
+                p.drawLine(QPointF(pill.left() + 5.0, pill.top() + 0.7), QPointF(pill.right() - 5.0, pill.top() + 0.7))
+            else:
+                p.setBrush(_token_color(t["segment_active"]))
+                p.setPen(QPen(_token_color(t["border"]), 1.0))
+                p.drawRoundedRect(pill, 6.0, 6.0)
+        if any(b.hasFocus() for b in self.buttons):
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(_token_color(t["accent"]), 1.4))
+            p.drawRoundedRect(outer, 8.0, 8.0)
         p.end()
 
 
@@ -1169,9 +1210,27 @@ class SegmentedControl(QWidget):
 
         if self._has_checked and self._pill_w > 0:
             pill = QRectF(self._pill_x, 2.5, self._pill_w, max(4.0, self.height() - 5.0))
-            p.setBrush(QColor(t["segment_active"]))
-            p.setPen(QPen(QColor(t["border_hairline"]), 1))
-            p.drawRoundedRect(pill, 6.0, 6.0)
+            if not self.dark and not self.high_contrast:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(17, 24, 39, 18))
+                p.drawRoundedRect(pill.translated(0.0, 0.8), 6.0, 6.0)
+                p.setBrush(QColor("#FFFFFF"))
+                p.setPen(QPen(QColor(17, 24, 39, 28), 1.0))
+                p.drawRoundedRect(pill, 6.0, 6.0)
+            elif self.dark and not self.high_contrast:
+                p.setBrush(QColor(t["segment_active"]))
+                p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+                p.drawRoundedRect(pill, 6.0, 6.0)
+                p.setPen(QPen(QColor(255, 255, 255, 38), 1.0))
+                p.drawLine(QPointF(pill.left() + 5.0, pill.top() + 0.7), QPointF(pill.right() - 5.0, pill.top() + 0.7))
+            else:
+                p.setBrush(QColor(t["segment_active"]))
+                p.setPen(QPen(QColor(t["border"]), 1.0))
+                p.drawRoundedRect(pill, 6.0, 6.0)
+        if any(b.hasFocus() for b in self.buttons):
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(_token_color(t["accent"]), 1.4))
+            p.drawRoundedRect(outer, 8.0, 8.0)
         p.end()
 
 
@@ -1316,6 +1375,10 @@ class AccentPicker(QWidget):
         for key, btn in self._buttons.items():
             swatch = QColor(ACCENT_PRESETS[key][mode_key]["swatch"])
             center = QPointF(btn.geometry().center())
+            if btn.hasFocus():
+                p.setPen(QPen(_token_color(t["accent"]), 1.4))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(center, 8.8, 8.8)
             if key == self._selected:
                 p.setPen(QPen(QColor(t["text"]), 1.4))
                 p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1403,6 +1466,8 @@ class SmoothProgressBar(QProgressBar):
 class ClickSlider(QSlider):
     """Control Center tactile capsule slider with embedded glyph, click-jump, drag & scroll."""
 
+    icon_clicked = Signal()
+
     def __init__(
         self,
         orientation=Qt.Orientation.Horizontal,
@@ -1412,6 +1477,7 @@ class ClickSlider(QSlider):
         dark: bool = True,
         accent: str = "blue",
         compact: bool = False,
+        clickable_icon: bool = False,
     ):
         super().__init__(orientation, parent)
         self.icon_name = icon_name
@@ -1419,13 +1485,18 @@ class ClickSlider(QSlider):
         self.accent = accent
         self.high_contrast = False
         self.compact = bool(compact)
+        self._clickable_icon = bool(clickable_icon)
         self.muted = False
         self._track_dragging = False
+        self._icon_press = False
+        self._press_pos_x = 0.0
         self._hover = 0.0
         self._hover_spring = SpringValue(0.0, response=0.10, parent=self, epsilon=0.01)
         self._hover_spring.value_changed.connect(self._on_hover)
         self.setFixedHeight(20 if self.compact else 22)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if self._clickable_icon:
+            self.setMouseTracking(True)
 
     def _on_hover(self, value: float):
         self._hover = max(0.0, min(1.0, float(value)))
@@ -1459,14 +1530,31 @@ class ClickSlider(QSlider):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.orientation() == Qt.Orientation.Horizontal and self.isEnabled():
+            pos_x = float(event.position().x())
+            if self._clickable_icon and pos_x <= float(self.height()) + 2.0:
+                self._icon_press = True
+                self._track_dragging = False
+                self._press_pos_x = pos_x
+                event.accept()
+                return
+            self._icon_press = False
             self._track_dragging = True
             self.setSliderDown(True)
-            self.setValue(self._value_for_pos(event.position().x()))
+            self.setValue(self._value_for_pos(pos_x))
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._icon_press and (event.buttons() & Qt.MouseButton.LeftButton):
+            pos_x = float(event.position().x())
+            if abs(pos_x - self._press_pos_x) > 3.0:
+                self._icon_press = False
+                self._track_dragging = True
+                self.setSliderDown(True)
+                self.setValue(self._value_for_pos(pos_x))
+            event.accept()
+            return
         if self._track_dragging and (event.buttons() & Qt.MouseButton.LeftButton):
             self.setValue(self._value_for_pos(event.position().x()))
             event.accept()
@@ -1474,6 +1562,12 @@ class ClickSlider(QSlider):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        if self._icon_press and event.button() == Qt.MouseButton.LeftButton:
+            self._icon_press = False
+            if float(event.position().x()) <= float(self.height()) + 4.0:
+                self.icon_clicked.emit()
+            event.accept()
+            return
         if self._track_dragging and event.button() == Qt.MouseButton.LeftButton:
             self._track_dragging = False
             self.setValue(self._value_for_pos(event.position().x()))
@@ -1503,7 +1597,8 @@ class ClickSlider(QSlider):
         rad = rect.height() / 2.0
 
         track_col = _token_color(t["groove"])
-        border_col = _token_color(t["border"])
+        is_light_layered = (not self.dark) and (not self.high_contrast)
+        border_col = QColor(17, 24, 39, 26) if is_light_layered else _token_color(t["border"])
         p.setBrush(track_col)
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect, rad, rad)
@@ -1519,27 +1614,47 @@ class ClickSlider(QSlider):
 
         fill_w = (rect.height() + frac * max(0.0, rect.width() - rect.height())) if has_fill else 0.0
         if has_fill:
-            base_fill = QColor(t["slider_fill"])
-            if not self.isEnabled():
-                base_fill = QColor(t["muted"])
-                base_fill.setAlpha(135)
-            elif self.muted:
-                base_fill = QColor(t["slider_fill"])
-                base_fill.setAlpha(95 if self.dark else 85)
-            elif self.isSliderDown() or self._hover > 0.01:
-                lift_target = QColor("#FFFFFF") if self.dark else QColor("#000000")
-                amt = 0.35 if self.isSliderDown() else (0.22 * self._hover)
-                base_fill = _lerp_color(base_fill, lift_target, amt)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(base_fill)
-            p.drawRoundedRect(QRectF(rect.left(), rect.top(), fill_w, rect.height()), rad, rad)
+            if is_light_layered:
+                if not self.isEnabled():
+                    base_fill = QColor(255, 255, 255, 115)
+                elif self.muted:
+                    base_fill = QColor(255, 255, 255, 148)
+                else:
+                    base_fill = QColor("#FFFFFF")
+                pill_rect = QRectF(rect.left() + 0.5, rect.top() + 0.5, max(rect.height() - 1.0, fill_w - 1.0), rect.height() - 1.0)
+                pill_rad = pill_rect.height() / 2.0
+                edge_alpha = 61 if (self.isSliderDown() or self._hover > 0.01) else 41
+                p.setBrush(base_fill)
+                p.setPen(QPen(QColor(17, 24, 39, edge_alpha), 1.0))
+                p.drawRoundedRect(pill_rect, pill_rad, pill_rad)
+            else:
+                base_fill = QColor("#111827") if (not self.dark and self.high_contrast) else QColor(t["slider_fill"])
+                if not self.isEnabled():
+                    base_fill = QColor(t["muted"])
+                    base_fill.setAlpha(135)
+                elif self.muted:
+                    base_fill = QColor(base_fill)
+                    base_fill.setAlpha(95 if self.dark else 85)
+                elif self.isSliderDown() or self._hover > 0.01:
+                    lift_target = QColor("#FFFFFF") if self.dark else QColor("#000000")
+                    amt = 0.35 if self.isSliderDown() else (0.22 * self._hover)
+                    base_fill = _lerp_color(base_fill, lift_target, amt)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(base_fill)
+                p.drawRoundedRect(QRectF(rect.left(), rect.top(), fill_w, rect.height()), rad, rad)
 
             if fill_w >= rect.height() + 5.0 and self.isEnabled():
                 notch_h = rect.height() * (0.50 if (self._hover > 0.25 or self.isSliderDown()) else 0.42)
                 notch_w = 2.5
                 notch_x = rect.left() + fill_w - 7.0
                 notch_y = rect.center().y() - notch_h / 2.0
-                notch_col = QColor(17, 24, 39, 85 if self._hover > 0.25 else 55) if self.dark else QColor(255, 255, 255, 165)
+                if is_light_layered:
+                    notch_col = QColor(17, 24, 39, 105 if (self._hover > 0.25 or self.isSliderDown()) else 68)
+                elif self.dark:
+                    notch_col = QColor(17, 24, 39, 85 if self._hover > 0.25 else 55)
+                else:
+                    notch_col = QColor(255, 255, 255, 165)
+                p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(notch_col)
                 p.drawRoundedRect(QRectF(notch_x, notch_y, notch_w, notch_h), notch_w / 2.0, notch_w / 2.0)
 
@@ -1551,7 +1666,9 @@ class ClickSlider(QSlider):
                 icon_sz,
                 icon_sz,
             )
-            if has_fill:
+            if is_light_layered:
+                glyph_col = QColor("#111827") if (has_fill and self.isEnabled() and not self.muted) else QColor(t["muted"])
+            elif has_fill:
                 glyph_col = QColor("#111827") if self.dark else QColor("#FFFFFF")
             else:
                 glyph_col = QColor(t["muted"])
@@ -1559,7 +1676,10 @@ class ClickSlider(QSlider):
 
         p.restore()
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(border_col, 1.0))
+        if self.hasFocus():
+            p.setPen(QPen(_token_color(t["accent"]), 1.5))
+        else:
+            p.setPen(QPen(border_col, 1.0))
         p.drawRoundedRect(rect, rad, rad)
         p.end()
 

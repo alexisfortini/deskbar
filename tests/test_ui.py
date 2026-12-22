@@ -725,7 +725,7 @@ class UITests(unittest.TestCase):
         self.assertIs(self.window._controls_transition.parentWidget(), self.window.root)
         self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#0b0d12")
         self.window._apply_theme(False)
-        self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#f2f4f7")
+        self.assertEqual(self.window._page_transition._bg_color.name().lower(), "#ebeef3")
         self.window._apply_theme(True)
         self.window._open_page(0)
         self.app.processEvents()
@@ -850,6 +850,7 @@ class UITests(unittest.TestCase):
             QTest.mouseClick(self.window.btn_version, Qt.MouseButton.LeftButton)
             self.settle()
         self.assertEqual(self.window.btn_version.text(), "Install 0.5.0 ↓")
+        self.assertEqual(self.window.btn_version.property("updateAvailable"), "true")
 
         fake_exe = Path(tempfile.gettempdir()) / "Deskbar-Setup-0.5.0.exe"
         with patch("deskbar.ui.download_and_verify_installer", return_value=fake_exe), \
@@ -1134,6 +1135,68 @@ class UITests(unittest.TestCase):
         self.settle()
         self.assertFalse(self.window.config.wallpaper_live)
         self.assertFalse(self.window.live_wallpaper.is_running)
+
+    def test_design_polish_capsule_icon_mute_bento_sparklines_and_wallpaper_tiles(self):
+        # 1. Clicking left speaker icon inside volume capsule toggles mute without jumping value to 0
+        self.window._open_page(0)
+        self.app.processEvents()
+        sl = self.window.slider_volume
+        sl.blockSignals(True)
+        sl.setValue(60)
+        sl.blockSignals(False)
+        self.window.audio_mgr.toggle_mute.reset_mock()
+        self.window.audio_mgr.toggle_mute.return_value = True
+        icon_pt = QPointF(10.0, sl.height() / 2.0)
+        QApplication.sendEvent(
+            sl,
+            QMouseEvent(QEvent.Type.MouseButtonPress, icon_pt, icon_pt, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier),
+        )
+        QApplication.sendEvent(
+            sl,
+            QMouseEvent(QEvent.Type.MouseButtonRelease, icon_pt, icon_pt, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier),
+        )
+        self.settle()
+        self.assertEqual(sl.value(), 60)
+        self.window.audio_mgr.toggle_mute.assert_called_once()
+
+        # 2. CPU/GPU bento hero + sub-values and semantic sparkline colors (neutral idle, amber/coral under load)
+        from deskbar.theme import tokens
+        t_dark = tokens(True, self.window._accent)
+        idle_snap = PerformanceSnapshot(
+            "CPU", 20, 8, 3.8, GpuStats("GPU", 30, 4.0, 16.0, 52), 8.0, 32.0, 25,
+            [DriveStats("C:", "Sys", 100.0, 500.0, 400.0, 20)], [], [],
+        )
+        self.window._perf_result(idle_snap, False)
+        self.assertEqual(self.window.cpu_value.text(), "20%")
+        self.assertEqual(self.window.cpu_sub_value.text(), "3.8 GHz")
+        self.assertEqual(self.window.gpu_value.text(), "30%")
+        self.assertEqual(self.window.gpu_sub_value.text(), "52°C")
+        self.assertEqual(self.window.cpu_sparkline.color.name().lower(), t_dark["sparkline"].lower())
+        self.assertEqual(self.window.gpu_sparkline.color.name().lower(), t_dark["sparkline"].lower())
+        self.assertEqual(self.window.traffic_chart.color.name().lower(), t_dark["sparkline"].lower())
+
+        hot_snap = PerformanceSnapshot(
+            "CPU", 82, 8, 4.9, GpuStats("GPU", 50, 8.0, 16.0, 90), 20.0, 32.0, 62,
+            [DriveStats("C:", "Sys", 100.0, 500.0, 400.0, 20)], [], [],
+        )
+        self.window._perf_result(hot_snap, False)
+        self.assertEqual(self.window.cpu_sparkline.color.name().lower(), t_dark["warn"].lower())
+        self.assertEqual(self.window.gpu_sparkline.color.name().lower(), t_dark["error"].lower())
+
+        # 3. Wallpaper tiles are >= 28px tall while Settings stays zero-scroll (even with hidden sync tasks)
+        self.window.config.hidden_sync_tasks = ["Project_Sync"]
+        self.window._open_page(2)
+        self.app.processEvents()
+        self.assertTrue(all(b.height() >= 28 for b in self.window.wallpaper_buttons))
+        self.assertEqual(self.window.stack.widget(2).verticalScrollBar().maximum(), 0)
+        self.window.config.hidden_sync_tasks.clear()
+        self.window._sync_hidden_sync_row()
+
+        # 4. Multi-monitor brightness label renders as clickable valuePill; single monitor falls back to valueBtn
+        self.window._open_page(0)
+        self.assertEqual(self.window.brightness_label.property("role"), "valuePill")
+        self.window._status_result(((50, False), None, True, None, False, [], [], [MonitorInfo("vcp:0", "Only", 50, "vcp", 0)]), False)
+        self.assertEqual(self.window.brightness_label.property("role"), "valueBtn")
 
 
 if __name__ == "__main__":

@@ -39,6 +39,8 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QDesktopServices,
+    QFont,
+    QFontMetrics,
     QGuiApplication,
     QIcon,
     QKeySequence,
@@ -405,6 +407,7 @@ class DeskbarWindow(QMainWindow):
         self._sync_task_buttons = {}
         self._running_sync_task: str | None = None
         self._last_perf_snapshot = None
+        self._last_gpu_temp: int | None = None
         self._power_mode: str | None = None
         self._cooling_liquid_rows = []
         self._cooling_fan_rows = []
@@ -597,9 +600,9 @@ class DeskbarWindow(QMainWindow):
 
         ctrl_box.addSpacing(3)
         header_split = QFrame()
-        header_split.setProperty("role", "vdivider")
+        header_split.setProperty("role", "headerVDivider")
         header_split.setFrameShape(QFrame.Shape.VLine)
-        header_split.setFixedHeight(12)
+        header_split.setFixedHeight(14)
         ctrl_box.addWidget(header_split)
         ctrl_box.addSpacing(3)
 
@@ -727,7 +730,7 @@ class DeskbarWindow(QMainWindow):
         self.btn_sleep_screens = self._button(
             "Sleep",
             lambda: self._run("display-off", self.display_mgr.turn_off_displays),
-            role="cardAction",
+            role="pillSegment",
             tip="Turn off connected monitors",
         )
         self.btn_sleep_screens.setFixedHeight(24)
@@ -827,8 +830,8 @@ class DeskbarWindow(QMainWindow):
         self.audio_input_divider.hide()
         audio_head.addWidget(self.audio_input_divider)
 
-        self.btn_app_mixer = self._button("Apps", lambda: self._set_app_mixer_open(True), role="ghost", tip="Per-app volume mixer")
-        self.btn_app_mixer.setMinimumHeight(22)
+        self.btn_app_mixer = self._button("Apps", lambda: self._set_app_mixer_open(True), role="pillSegment", tip="Per-app volume mixer")
+        self.btn_app_mixer.setFixedHeight(24)
         self.btn_app_mixer.setIconSize(QSize(10, 10))
         self.btn_app_mixer.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.btn_app_mixer.setAccessibleName("App volume mixer")
@@ -867,11 +870,18 @@ class DeskbarWindow(QMainWindow):
         output_row.addWidget(self.btn_bt_disconnect)
         audio_lay.addLayout(output_row)
 
-        self.slider_volume = ClickSlider(Qt.Orientation.Horizontal, icon_name="volume_high", dark=True, accent=self._accent)
+        self.slider_volume = ClickSlider(
+            Qt.Orientation.Horizontal,
+            icon_name="volume_high",
+            dark=True,
+            accent=self._accent,
+            clickable_icon=True,
+        )
         self.slider_volume.setRange(0, 100)
         self.slider_volume.setValue(0)
         self.slider_volume.setAccessibleName("Volume")
         self.slider_volume.valueChanged.connect(self._on_volume_slider)
+        self.slider_volume.icon_clicked.connect(lambda: self._mute())
         audio_lay.addWidget(self.slider_volume)
         lay.addWidget(audio_card)
 
@@ -1033,11 +1043,19 @@ class DeskbarWindow(QMainWindow):
         self.btn_mixer_master_mute.setAccessibleName("Mute master volume")
         master_head.addWidget(self.btn_mixer_master_mute)
         master_lay.addLayout(master_head)
-        self.slider_mixer_master = ClickSlider(Qt.Orientation.Horizontal, icon_name="volume_high", dark=True, accent=self._accent, compact=False)
+        self.slider_mixer_master = ClickSlider(
+            Qt.Orientation.Horizontal,
+            icon_name="volume_high",
+            dark=True,
+            accent=self._accent,
+            compact=False,
+            clickable_icon=True,
+        )
         self.slider_mixer_master.setRange(0, 100)
         self.slider_mixer_master.setValue(0)
         self.slider_mixer_master.setAccessibleName("Master volume")
         self.slider_mixer_master.valueChanged.connect(self._on_mixer_master_slider)
+        self.slider_mixer_master.icon_clicked.connect(lambda: self._mute())
         master_lay.addWidget(self.slider_mixer_master)
         mixer_page_lay.addWidget(master_card)
 
@@ -1156,37 +1174,51 @@ class DeskbarWindow(QMainWindow):
         cpu_tile = QFrame()
         cpu_tile.setProperty("role", "bentoTile")
         cpu_box_lay = QVBoxLayout(cpu_tile)
-        cpu_box_lay.setContentsMargins(10, 6, 10, 6)
-        cpu_box_lay.setSpacing(3)
+        cpu_box_lay.setContentsMargins(10, 5, 10, 5)
+        cpu_box_lay.setSpacing(2)
         cpu_head = QHBoxLayout()
         cpu_head.setSpacing(6)
-        self.cpu_title = label("CPU", "rowTitle")
+        self.cpu_title = label("CPU", "metricLabel")
         cpu_head.addWidget(self.cpu_title)
         cpu_head.addStretch()
-        self.cpu_value = label("—", "value")
-        cpu_head.addWidget(self.cpu_value)
+        self.cpu_sub_value = label("", "metricSub")
+        apply_tabular_figures(self.cpu_sub_value)
+        cpu_head.addWidget(self.cpu_sub_value)
         cpu_box_lay.addLayout(cpu_head)
+        cpu_body = QHBoxLayout()
+        cpu_body.setSpacing(8)
+        self.cpu_value = label("—", "metricHero")
+        apply_tabular_figures(self.cpu_value)
+        cpu_body.addWidget(self.cpu_value, 0, Qt.AlignmentFlag.AlignBottom)
         self.cpu_sparkline = Sparkline(max_samples=32, fixed_range=(0.0, 100.0))
         self.cpu_sparkline.setFixedHeight(22)
-        cpu_box_lay.addWidget(self.cpu_sparkline)
+        cpu_body.addWidget(self.cpu_sparkline, 1)
+        cpu_box_lay.addLayout(cpu_body)
         bento_row.addWidget(cpu_tile, 1)
 
         self.gpu_widget = QFrame()
         self.gpu_widget.setProperty("role", "bentoTile")
         gpu_lay = QVBoxLayout(self.gpu_widget)
-        gpu_lay.setContentsMargins(10, 6, 10, 6)
-        gpu_lay.setSpacing(3)
+        gpu_lay.setContentsMargins(10, 5, 10, 5)
+        gpu_lay.setSpacing(2)
         gpu_head = QHBoxLayout()
         gpu_head.setSpacing(6)
-        self.gpu_title = label("GPU", "rowTitle")
+        self.gpu_title = label("GPU", "metricLabel")
         gpu_head.addWidget(self.gpu_title)
         gpu_head.addStretch()
-        self.gpu_value = label("—", "value")
-        gpu_head.addWidget(self.gpu_value)
+        self.gpu_sub_value = label("", "metricSub")
+        apply_tabular_figures(self.gpu_sub_value)
+        gpu_head.addWidget(self.gpu_sub_value)
         gpu_lay.addLayout(gpu_head)
+        gpu_body = QHBoxLayout()
+        gpu_body.setSpacing(8)
+        self.gpu_value = label("—", "metricHero")
+        apply_tabular_figures(self.gpu_value)
+        gpu_body.addWidget(self.gpu_value, 0, Qt.AlignmentFlag.AlignBottom)
         self.gpu_sparkline = Sparkline(max_samples=32, fixed_range=(0.0, 100.0))
         self.gpu_sparkline.setFixedHeight(22)
-        gpu_lay.addWidget(self.gpu_sparkline)
+        gpu_body.addWidget(self.gpu_sparkline, 1)
+        gpu_lay.addLayout(gpu_body)
         bento_row.addWidget(self.gpu_widget, 1)
         compute_lay.addLayout(bento_row)
 
@@ -1341,10 +1373,10 @@ class DeskbarWindow(QMainWindow):
         self.perf_cooling_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
     def _build_settings(self):
-        lay = self._scroll_page(margins=(12, 8, 12, 8), spacing=8)
+        lay = self._scroll_page(margins=(12, 7, 12, 7), spacing=6)
 
         # General card
-        gen_card, gen_lay = self._card(margins=(12, 7, 12, 7), spacing=0)
+        gen_card, gen_lay = self._card(margins=(12, 6, 12, 6), spacing=0)
         gen_lay.addWidget(label("General", "section"))
 
         is_mac = sys.platform == "darwin"
@@ -1387,14 +1419,14 @@ class DeskbarWindow(QMainWindow):
         self.btn_hotkey.setToolTip(f"Toggle Deskbar from anywhere with {self.config.hotkey}")
         self.btn_hotkey.clicked.connect(self._toggle_hotkey)
         sc_lay.addWidget(self.btn_hotkey)
-        self.hotkey_subtitle = label("Show or hide from anywhere", "muted")
+        self.hotkey_subtitle = label("Show or hide from anywhere", "settingDesc")
         self.hotkey_row = self._setting_row("Global shortcut", self.hotkey_subtitle, shortcut_ctrl, divider=True)
         if sys.platform not in ("win32", "darwin"):
             self.hotkey_row.hide()
         gen_lay.addWidget(self.hotkey_row)
 
         accent_row = QHBoxLayout()
-        accent_row.setContentsMargins(0, 0, 0, 0)
+        accent_row.setContentsMargins(0, 2, 0, 0)
         accent_row.setSpacing(12)
         accent_row.addWidget(label("Accent", "rowTitle"))
         accent_row.addStretch()
@@ -1405,9 +1437,9 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(gen_card)
 
         # Wallpaper card (2x3 shader presets + Live toggle + Sync with Lighting)
-        wall_card, wall_lay = self._card(margins=(12, 7, 12, 8), spacing=5)
+        wall_card, wall_lay = self._card(margins=(12, 6, 12, 7), spacing=5)
         wall_head = QHBoxLayout()
-        wall_head.setSpacing(6)
+        wall_head.setSpacing(5)
         wall_head.addWidget(label("Wallpaper", "section"))
         wall_head.addStretch()
         self.btn_wallpaper_sync = self._button(
@@ -1421,7 +1453,7 @@ class DeskbarWindow(QMainWindow):
         self.btn_wallpaper_sync.setChecked(bool(getattr(self.config, "wallpaper_sync_lighting", True)))
         wall_head.addWidget(self.btn_wallpaper_sync)
 
-        live_lbl = label("Live", "muted")
+        live_lbl = label("Live", "settingDesc")
         wall_head.addWidget(live_lbl)
         self.btn_wallpaper_live = ToggleSwitch(accent=self._accent)
         self.btn_wallpaper_live.setChecked(bool(getattr(self.config, "wallpaper_live", False)))
@@ -1429,6 +1461,12 @@ class DeskbarWindow(QMainWindow):
         self.btn_wallpaper_live.setToolTip("Animate wallpaper slowly behind desktop icons (auto-pauses when covered)")
         self.btn_wallpaper_live.clicked.connect(self._toggle_wallpaper_live)
         wall_head.addWidget(self.btn_wallpaper_live)
+
+        wall_split = QFrame()
+        wall_split.setProperty("role", "vdivider")
+        wall_split.setFrameShape(QFrame.Shape.VLine)
+        wall_split.setFixedHeight(12)
+        wall_head.addWidget(wall_split)
 
         self.btn_custom_wallpaper = self._button("Image…", self._custom_wallpaper, role="cardAction", tip="Set a custom static wallpaper image")
         self.btn_custom_wallpaper.setFixedHeight(20)
@@ -1442,7 +1480,7 @@ class DeskbarWindow(QMainWindow):
         self.wallpaper_buttons = []
         for idx, (slug, title, _eff) in enumerate(WALLPAPER_PRESETS):
             w_btn = WallpaperTile(title, slug, dark=True, accent=self._accent)
-            w_btn.setFixedHeight(24)
+            w_btn.setFixedHeight(30)
             w_btn.clicked.connect(lambda checked=False, s=slug: self._wallpaper(s))
             self.wallpaper_buttons.append(w_btn)
             wall_grid.addWidget(w_btn, idx // 3, idx % 3)
@@ -1451,7 +1489,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(wall_card)
 
         # Lighting apps card
-        self.lighting_apps_section, app_lay = self._card(margins=(12, 7, 12, 7), spacing=0)
+        self.lighting_apps_section, app_lay = self._card(margins=(12, 6, 12, 6), spacing=0)
         app_head = QHBoxLayout()
         app_head.setSpacing(8)
         app_head.addWidget(label("Lighting apps", "section"))
@@ -1461,14 +1499,14 @@ class DeskbarWindow(QMainWindow):
         app_head.addWidget(self.btn_test_colors)
         app_lay.addLayout(app_head)
 
-        self.razer_status = label("Not running", "muted")
+        self.razer_status = label("Not running", "settingDesc")
         self.btn_stop_razer = self._button("Stop", lambda: self._stop_vendor(True, False), role="subtle", tip="Stop Razer utilities and services")
         self.btn_stop_razer.setFixedWidth(58)
         self.btn_stop_razer.setMinimumHeight(22)
         self.razer_row = self._setting_row("Razer", self.razer_status, self.btn_stop_razer, divider=True)
         app_lay.addWidget(self.razer_row)
 
-        self.msi_status = label("Not running", "muted")
+        self.msi_status = label("Not running", "settingDesc")
         self.btn_stop_msi = self._button("Stop", lambda: self._stop_vendor(False, True), role="subtle", tip="Stop MSI Mystic Light only (keeps MSI Center cooling intact)")
         self.btn_stop_msi.setFixedWidth(58)
         self.btn_stop_msi.setMinimumHeight(22)
@@ -1522,8 +1560,27 @@ class DeskbarWindow(QMainWindow):
         self._sync_hidden_sync_row()
 
         cmd_key = "⌘K" if sys.platform == "darwin" else "Ctrl+K"
-        self.btn_cmd_hint = self._button(f"Commands · {cmd_key}", self._open_command_palette, role="footerLink", tip=f"Open command palette ({cmd_key})")
+        self.btn_cmd_hint = self._button("", self._open_command_palette, role="cmdHintBtn", tip=f"Open command palette ({cmd_key})")
         self.btn_cmd_hint.setFixedHeight(20)
+        cmd_hint_lay = QHBoxLayout(self.btn_cmd_hint)
+        cmd_hint_lay.setContentsMargins(4, 0, 2, 0)
+        cmd_hint_lay.setSpacing(5)
+        cmd_txt_lbl = label("Commands", "settingDesc")
+        cmd_txt_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        cmd_key_lbl = label(cmd_key, "kbdCap")
+        cmd_key_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        cmd_hint_lay.addWidget(cmd_txt_lbl)
+        cmd_hint_lay.addWidget(cmd_key_lbl)
+        cmd_f = QFont(self.font())
+        cmd_f.setPixelSize(11)
+        kbd_f = QFont(self.font())
+        kbd_f.setPixelSize(10)
+        kbd_f.setWeight(QFont.Weight.DemiBold)
+        cmd_w = QFontMetrics(cmd_f).horizontalAdvance("Commands")
+        kbd_w = QFontMetrics(kbd_f).horizontalAdvance(cmd_key) + 12
+        total_cmd_w = 4 + cmd_w + 5 + kbd_w + 10
+        self.btn_cmd_hint.setMinimumWidth(total_cmd_w)
+        self.btn_cmd_hint.setFixedWidth(total_cmd_w)
         footer_row.addWidget(self.btn_cmd_hint)
         lay.addLayout(footer_row)
 
@@ -1929,12 +1986,12 @@ class DeskbarWindow(QMainWindow):
         row_widget = QFrame()
         row_widget.setProperty("role", "settingRowDivided" if divider else "settingRow")
         row = QHBoxLayout(row_widget)
-        row.setContentsMargins(0, 0, 0, 0)
+        row.setContentsMargins(0, 1, 0, 2 if divider else 0)
         row.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(0)
         col.addWidget(label(title, "rowTitle"))
-        sub = label(subtitle_or_label, "muted", True) if isinstance(subtitle_or_label, str) else subtitle_or_label
+        sub = label(subtitle_or_label, "settingDesc", True) if isinstance(subtitle_or_label, str) else subtitle_or_label
         col.addWidget(sub)
         row.addLayout(col, 1)
         row.addWidget(control)
@@ -2709,17 +2766,18 @@ class DeskbarWindow(QMainWindow):
             sw.update()
         self.combo_output.dark = dark
         self.combo_output.high_contrast = hc
-        self.traffic_chart.color = QColor(t["accent"])
+        self.traffic_chart.color = QColor(t["sparkline"])
         for sp_name in ("cpu_sparkline", "gpu_sparkline"):
             sp = getattr(self, sp_name, None)
             if sp is not None:
                 last_pct = sp.samples[-1] if sp.sample_count else 0.0
-                if last_pct >= 90:
+                g_temp = self._last_gpu_temp if sp_name == "gpu_sparkline" else None
+                if last_pct >= 90 or (g_temp is not None and g_temp >= 88):
                     sp.color = QColor(t["error"])
-                elif last_pct >= 70:
+                elif last_pct >= 75 or (g_temp is not None and g_temp >= 78):
                     sp.color = QColor(t["warn"])
                 else:
-                    sp.color = QColor(t["accent"])
+                    sp.color = QColor(t["sparkline"])
                 sp.update()
         themed_widgets = [
             *getattr(self, "preset_buttons", ()),
@@ -2758,6 +2816,14 @@ class DeskbarWindow(QMainWindow):
         if hasattr(self, "_onboarding_shadow"):
             self._onboarding_shadow.setColor(QColor(0, 0, 0, 120) if dark else QColor(17, 24, 39, 36))
         self._refresh_icons()
+        if hasattr(self, "lighting_status") and not (
+            self.rgb_engine.msi_conflict_running
+            or self.rgb_engine.razer_conflict_running
+            or self.rgb_engine.last_error
+        ):
+            hw_html = self._hardware_status_html()
+            if hw_html:
+                self.lighting_status.setText(hw_html)
         self._update_tray_badge()
         if hasattr(self, "live_wallpaper") and self.live_wallpaper.is_running:
             self.live_wallpaper.set_light_mode(not dark, animate=True)
@@ -3116,6 +3182,11 @@ class DeskbarWindow(QMainWindow):
             if hasattr(self, "slider_displays_master"):
                 self.slider_displays_master.setEnabled(available)
             self.brightness_label.setEnabled(multi_mon)
+            target_b_role = "valuePill" if multi_mon else "valueBtn"
+            if self.brightness_label.property("role") != target_b_role:
+                self.brightness_label.setProperty("role", target_b_role)
+                self.brightness_label.style().unpolish(self.brightness_label)
+                self.brightness_label.style().polish(self.brightness_label)
             self.brightness_label.setCursor(Qt.CursorShape.PointingHandCursor if multi_mon else Qt.CursorShape.ArrowCursor)
             self.brightness_hint.hide()
             bright_tip = "Adjust individual monitors" if multi_mon else ("" if available else "Monitor brightness unavailable (DDC/CI off)")
@@ -3471,6 +3542,14 @@ class DeskbarWindow(QMainWindow):
             else "Keep display and PC awake (right-click for timer)"
         )
         self._refresh_icons()
+        if hasattr(self, "lighting_status") and not (
+            self.rgb_engine.msi_conflict_running
+            or self.rgb_engine.razer_conflict_running
+            or self.rgb_engine.last_error
+        ):
+            hw_html = self._hardware_status_html()
+            if hw_html:
+                self.lighting_status.setText(hw_html)
         self._update_tray_badge()
 
     def _set_awake(self, enabled: bool, *, duration_minutes: int | None = None):
@@ -3792,33 +3871,41 @@ class DeskbarWindow(QMainWindow):
                 self.cooling_row.setToolTip("\n".join(tip_lines))
             if hasattr(self, "perf_stack") and self.perf_stack.currentIndex() == 1:
                 self._sync_cooling_subview(cooling)
-        freq_str = f" · {snap.cpu_freq_ghz:.1f} GHz" if snap.cpu_freq_ghz else ""
         self.cpu_title.setToolTip(f"{snap.cpu_name} ({snap.cpu_cores} cores)")
-        self.cpu_value.setText(f"{snap.cpu_pct}%{freq_str}")
+        self.cpu_value.setText(f"{snap.cpu_pct}%")
+        self.cpu_sub_value.setText(f"{snap.cpu_freq_ghz:.1f} GHz" if snap.cpu_freq_ghz else "")
         if hasattr(self, "cpu_sparkline"):
-            self.cpu_sparkline.color = QColor(t["error"] if snap.cpu_pct >= 90 else (t["warn"] if snap.cpu_pct >= 70 else t["accent"]))
+            self.cpu_sparkline.color = QColor(t["error"] if snap.cpu_pct >= 90 else (t["warn"] if snap.cpu_pct >= 75 else t["sparkline"]))
             if not self.preview:
                 self.cpu_sparkline.append(snap.cpu_pct)
             else:
                 self.cpu_sparkline.update()
 
         if snap.gpu is None:
+            self._last_gpu_temp = None
             if self.preview or self._gpu_probed:
                 self.gpu_widget.hide()
         else:
+            self._last_gpu_temp = snap.gpu.temp_c
             self.gpu_widget.show()
             self.gpu_title.setText("GPU")
             self.gpu_title.setToolTip(snap.gpu.name)
+            self.gpu_value.setText(f"{snap.gpu.utilization_pct}%")
             if snap.gpu.temp_c is not None:
-                self.gpu_value.setText(f"{snap.gpu.utilization_pct}% · {snap.gpu.temp_c}°C")
+                self.gpu_sub_value.setText(f"{snap.gpu.temp_c}°C")
             else:
-                self.gpu_value.setText(
-                    f"{snap.gpu.utilization_pct}% · {snap.gpu.vram_used_gb:.1f}G"
-                )
+                self.gpu_sub_value.setText(f"{snap.gpu.vram_used_gb:.1f}G")
             self.gpu_value.setToolTip(f"VRAM: {snap.gpu.vram_used_gb:.1f} / {snap.gpu.vram_total_gb:.0f} GB")
+            self.gpu_sub_value.setToolTip(f"VRAM: {snap.gpu.vram_used_gb:.1f} / {snap.gpu.vram_total_gb:.0f} GB")
             if hasattr(self, "gpu_sparkline"):
                 g_pct = snap.gpu.utilization_pct
-                self.gpu_sparkline.color = QColor(t["error"] if g_pct >= 90 else (t["warn"] if g_pct >= 70 else t["accent"]))
+                g_temp = snap.gpu.temp_c
+                if g_pct >= 90 or (g_temp is not None and g_temp >= 88):
+                    self.gpu_sparkline.color = QColor(t["error"])
+                elif g_pct >= 75 or (g_temp is not None and g_temp >= 78):
+                    self.gpu_sparkline.color = QColor(t["warn"])
+                else:
+                    self.gpu_sparkline.color = QColor(t["sparkline"])
                 if not self.preview:
                     self.gpu_sparkline.append(g_pct)
                 else:
@@ -3961,7 +4048,12 @@ class DeskbarWindow(QMainWindow):
                 rlay.addLayout(col, 1)
 
                 btn_text = "Syncing…" if is_running else "Run"
-                run_btn = self._button(btn_text, lambda checked=False, t=task.name: self._run_sync_task(t), role="subtle", tip=f"Run {task.display_name} now")
+                run_btn = self._button(
+                    btn_text,
+                    lambda checked=False, t=task.name: self._run_sync_task(t),
+                    role="syncRunning" if is_running else "subtle",
+                    tip=f"Run {task.display_name} now",
+                )
                 run_btn.setFixedWidth(72 if is_running else 56)
                 if job_busy or is_running:
                     run_btn.setEnabled(False)
@@ -5343,6 +5435,9 @@ class DeskbarWindow(QMainWindow):
             if result.status == "update_available":
                 self._pending_update = result
                 self._pending_update_url = result.release_url
+                self.btn_version.setProperty("updateAvailable", "true")
+                self.btn_version.style().unpolish(self.btn_version)
+                self.btn_version.style().polish(self.btn_version)
                 if result.installer_url and result.checksums_url:
                     self.btn_version.setText(f"Install {result.latest_version} ↓")
                     self.btn_version.setToolTip(f"Download and install Deskbar {result.latest_version}")
@@ -5351,16 +5446,25 @@ class DeskbarWindow(QMainWindow):
                     self.btn_version.setToolTip(f"Open release {result.latest_version} on GitHub")
             elif result.status == "up_to_date":
                 self._pending_update = None
+                self.btn_version.setProperty("updateAvailable", "false")
+                self.btn_version.style().unpolish(self.btn_version)
+                self.btn_version.style().polish(self.btn_version)
                 self.btn_version.setText("Up to date")
                 self.btn_version.setToolTip("You are running the latest version")
                 self._version_reset_timer.start()
             elif result.status == "unconfigured":
                 self._pending_update = None
+                self.btn_version.setProperty("updateAvailable", "false")
+                self.btn_version.style().unpolish(self.btn_version)
+                self.btn_version.style().polish(self.btn_version)
                 self.btn_version.setText(f"Deskbar {__version__} · Local")
                 self.btn_version.setToolTip("Set DESKBAR_GITHUB_REPO to enable remote update checks")
                 self._version_reset_timer.start()
             else:
                 self._pending_update = None
+                self.btn_version.setProperty("updateAvailable", "false")
+                self.btn_version.style().unpolish(self.btn_version)
+                self.btn_version.style().polish(self.btn_version)
                 self.btn_version.setText("Check failed")
                 self.btn_version.setToolTip(result.message or "Could not check for updates")
                 self._version_reset_timer.start()
@@ -5375,6 +5479,9 @@ class DeskbarWindow(QMainWindow):
 
     def _reset_version_button(self):
         if not self._pending_update_url and not self._pending_update and hasattr(self, "btn_version"):
+            self.btn_version.setProperty("updateAvailable", "false")
+            self.btn_version.style().unpolish(self.btn_version)
+            self.btn_version.style().polish(self.btn_version)
             self.btn_version.setText(f"Deskbar {__version__}")
             self.btn_version.setToolTip("Click to check for updates")
 

@@ -70,7 +70,7 @@ flowchart TB
 | `ui.py` | `DeskbarWindow` controller composing Controls, Performance, Settings, sub-views, `Ctrl+K` / `⌘K` command palette, toasts, and tray menu. |
 | `updater.py` | Optional GitHub Releases update checker with strict `https://github.com/` allowlist and mandatory SHA-256 verification. |
 | `wallpaper.py` | Applies and restores static wallpapers. Its software renderer also paints the preset buttons. |
-| `wallpaper_shaders.py` | Six GLSL wallpaper designs (Spectrum, Aurora, Eclipse, Orbit, Prism, Starlight) and a shared renderer for native surfaces and offscreen images. Eclipse accepts the old Wave wallpaper name. Saved Wave lighting profiles retain their original effect. Orbit accepts the old Ripple name and pairs with the Ripple lighting preset. |
+| `wallpaper_shaders.py` | Six GLSL wallpaper designs (Spectrum, Aurora, Eclipse, Orbit, Prism, Starlight) and a shared renderer for native surfaces and offscreen images. Eclipse accepts the old Wave wallpaper name. Saved Wave lighting profiles retain their original effect. Orbit accepts the old Ripple name and pairs with the Orbit lighting preset (while still matching legacy saved Ripple profiles). |
 | `widgets.py` | Custom-painted Qt controls: `SpringValue` toggles, capsule sliders, sparklines, segmented controls, `WallpaperTile` previews, and overlay menus. |
 
 ---

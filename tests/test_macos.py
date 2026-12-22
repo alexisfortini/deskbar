@@ -411,7 +411,7 @@ class MacOSPerformanceNetworkCleanerThemeTests(unittest.TestCase):
             css_light = theme.stylesheet(dark=False)
             css_hc = theme.stylesheet(dark=True, high_contrast=True)
             self.assertIn("rgba(11, 13, 18, 0.78)", css_dark)
-            self.assertIn("rgba(242, 244, 247, 0.80)", css_light)
+            self.assertIn("rgba(235, 238, 243, 0.80)", css_light)
             self.assertIn("background: #000000;", css_hc)
             with patch.dict("os.environ", {"QT_QPA_PLATFORM": "offscreen"}):
                 res = backdrop.apply_backdrop(123, dark=True)
