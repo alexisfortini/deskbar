@@ -6,7 +6,7 @@ A calm, monochrome-first desktop flyout utility for **Windows 11** and **macOS**
 
 ## 🎨 Principles
 
-1. **Compact `396 × 512` zero-scroll discipline.** Every primary workflow fits cleanly inside the flyout with `verticalScrollBar().maximum() == 0` and zero text clipping across Windows `100%` / `150%` DPI and macOS Retina `2.0×` DPR.
+1. **Compact `378 × 490` zero-scroll discipline.** Every primary workflow fits cleanly inside the flyout with `verticalScrollBar().maximum() == 0` and zero text clipping across Windows `100%` / `150%` DPI and macOS Retina `2.0×` DPR.
 2. **Depth suited to each OS.** Layered opaque obsidian/light surfaces on Windows preserve crisp ClearType text, while native AppKit vibrancy blends seamlessly into the macOS desktop.
 3. **Monochrome base, deliberate accent.** Capsule sliders, bento telemetry bars, and sparklines stay neutral so accent color lands only on active states, key toggles, and semantic alerts (`75%` amber / `90%` coral).
 4. **Adaptive by hardware and state.** Missing capabilities (disconnected Bluetooth, laptops without DDC/CI, machines without RGB hardware, uninstalled vendor tools) step aside automatically.
@@ -34,7 +34,7 @@ A calm, monochrome-first desktop flyout utility for **Windows 11** and **macOS**
 | Hover fill | `#202532` | `#E4E7EE` | Interactive hover surface |
 | Pressed fill | `#282E3D` | `#D8DCE6` | Instant pointer-down surface |
 | Elevated overlay | `#191D28` | `#FFFFFF` | Command palette, menus, toasts, onboarding |
-| Hairline border | `rgba(255,255,255,0.08)` | `rgba(17,24,39,0.09)` | Card dividers and flyout edge |
+| Hairline border | `rgba(255,255,255,0.055)` | `rgba(17,24,39,0.065)` | Card dividers and flyout edge |
 | Primary text | `#F4F5F7` | `#111827` | Headings, active labels, values |
 | Secondary text | `#9CA3AF` | `#4B5563` | Descriptions, metadata, icons |
 

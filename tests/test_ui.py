@@ -468,7 +468,7 @@ class UITests(unittest.TestCase):
             self.assertTrue(self.window.razer_row.isVisible())
             self.assertFalse(self.window.msi_row.isVisible())
 
-    def test_flyout_auto_dismiss_and_timer_lifecycle(self):
+    def test_normal_window_focus_and_minimize_timer_lifecycle(self):
         self.assertEqual(parse_hotkey("Ctrl+Shift+Space"), (0x4006, 0x20))
         self.assertIsNone(parse_hotkey("Space"))
 
@@ -480,21 +480,31 @@ class UITests(unittest.TestCase):
             self.assertTrue(self.window._status_timer.isActive())
             self.assertTrue(self.window._network_timer.isActive())
 
+            # Losing focus keeps Deskbar open like a normal desktop window.
+            with patch.object(self.window, "isActiveWindow", return_value=False):
+                self.window.changeEvent(QEvent(QEvent.Type.ActivationChange))
+            self.app.processEvents()
+            self.assertFalse(self.window.isMinimized())
+            self.assertTrue(self.window.isVisible())
+            self.assertTrue(self.window._status_timer.isActive())
+            self.assertTrue(self.window._network_timer.isActive())
+
+            # Global hotkey while unfocused raises Deskbar instead of minimizing it.
             with (
                 patch.object(self.window, "isActiveWindow", return_value=False),
-                patch.object(self.window, "_foreground_is_taskbar", return_value=False),
+                patch.object(self.window, "_show_hud") as mock_show,
             ):
-                self.window.changeEvent(QEvent(QEvent.Type.ActivationChange))
+                self.window.toggle_hud(animate=False, raise_if_unfocused=True)
+            mock_show.assert_called_once_with(animate=False)
+
+            # Manual minimize pauses polling timers and arms idle trim.
+            self.window.toggle_hud(animate=False)
             self.app.processEvents()
             self.assertTrue(self.window.isMinimized())
             self.assertTrue(self.window.isVisible())
             self.assertFalse(self.window._status_timer.isActive())
             self.assertFalse(self.window._network_timer.isActive())
             self.assertTrue(self.window._idle_trim_timer.isActive())
-
-            # Immediate click within 300ms debounce shouldn't reopen prematurely.
-            self.window.toggle_hud(animate=False)
-            self.assertTrue(self.window.isMinimized())
 
             self.window.showNormal()
             self.app.processEvents()

@@ -7,7 +7,7 @@ Deskbar is a compact, cross-platform desktop flyout built with **Python 3.12+**,
 ## 🧭 Overview
 
 - **Single-process tray / menu-bar application** (`src/deskbar`) launched via `deskbar:main`.
-- **UI stays silky at `396 × 512`:** Slow hardware/OS queries (DDC/CI monitors, CoreAudio enumeration, Bluetooth status, GPU sensors, network tables, Task Scheduler) run off the main Qt thread with leading-edge throttling for interactive sliders.
+- **UI stays silky at `378 × 490`:** Slow hardware/OS queries (DDC/CI monitors, CoreAudio enumeration, Bluetooth status, GPU sensors, network tables, Task Scheduler) run off the main Qt thread with leading-edge throttling for interactive sliders.
 - The six wallpapers render locally with `PySide6.QtOpenGL`. If OpenGL is unavailable, `QPainter` draws static frames directly at 3840×2160.
 - **Strict OS isolation:** All macOS-specific implementations are guarded by `sys.platform == "darwin"` so Windows startup speed, memory footprint, and runtime behavior remain completely untouched.
 
@@ -17,7 +17,7 @@ Deskbar is a compact, cross-platform desktop flyout built with **Python 3.12+**,
 
 ```mermaid
 flowchart TB
-    Entry["__init__.py / __main__.py<br/>CLI flags & single-instance bootstrap"] --> UI["ui.py<br/>DeskbarWindow (396×512 flyout, tray & palette)"]
+    Entry["__init__.py / __main__.py<br/>CLI flags & single-instance bootstrap"] --> UI["ui.py<br/>DeskbarWindow (378×490 flyout, tray & palette)"]
     UI --> Theme["theme.py & widgets.py<br/>Tokens, QSS, springs, sparklines, tiles"]
     UI --> Backdrop["backdrop.py<br/>Win32 DWM frame / macOS NSVisualEffectView"]
     UI --> Config["config.py<br/>Atomic ~/.deskbar.json persistence"]

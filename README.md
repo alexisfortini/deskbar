@@ -2,7 +2,7 @@
 
 # 🎛️ Deskbar
 
-**A compact, native `396 × 512` desktop command center for Windows 11 & macOS.**<br>
+**A compact, native `378 × 490` desktop command center for Windows 11 & macOS.**<br>
 Display, Audio & Bluetooth, Network, live System Telemetry, RGB Lighting, and GPU Shader Wallpapers — zero Electron bloat.
 
 [![CI](https://github.com/alexisfortini/deskbar/actions/workflows/ci.yml/badge.svg)](https://github.com/alexisfortini/deskbar/actions/workflows/ci.yml)
@@ -29,7 +29,7 @@ Display, Audio & Bluetooth, Network, live System Telemetry, RGB Lighting, and GP
 
 ## ✨ Why Deskbar?
 
-- **Compact & Zero-Scroll (`396 × 512`):** Every daily control lives inside one calm, monochrome-first flyout with crisp hierarchy — no vertical scrollbars, no clutter, no window juggling.
+- **Compact & Zero-Scroll (`378 × 490`):** Every daily control lives inside one calm, monochrome-first flyout with crisp hierarchy — no vertical scrollbars, no clutter, no window juggling.
 - **Instant Summon (`0ms`):** Pop Deskbar open from anywhere with **`Ctrl+Shift+Space`** (rebindable to `Cmd+Shift+Space` on macOS) and jump to any action with **`Ctrl+K` / `⌘K`**.
 - **Native OS APIs, Zero Bloat:** Built with Python & PySide6 directly on top of Windows Win32/CCD/CoreAudio/DXVA2 and macOS AppKit/CoreAudio/CoreGraphics/IOKit — fast startup, tiny footprint, no Chromium runtime.
 - **Adaptive by Hardware:** Missing capabilities (no RGB devices, disconnected Bluetooth, laptops without DDC/CI, uninstalled vendor tools) step aside cleanly so the UI stays focused.
@@ -96,12 +96,12 @@ On AC power, Live targets 30 frames per second at up to 3840 pixels wide. On bat
 ## 📦 Download & Install
 
 ### Windows 11
-1. Download **`Deskbar-Setup-0.5.1.exe`** (or portable **`Deskbar-Windows-x64.zip`**) from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS.txt`.
-2. Run **`Deskbar-Setup-0.5.1.exe`** — no admin privileges required. Supports in-place updates from **Settings → Deskbar v0.5.1**.
+1. Download **`Deskbar-Setup-0.5.2.exe`** (or portable **`Deskbar-Windows-x64.zip`**) from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS.txt`.
+2. Run **`Deskbar-Setup-0.5.2.exe`** — no admin privileges required. Supports in-place updates from **Settings → Deskbar v0.5.2**.
 3. **SmartScreen note:** Because the installer is currently unsigned, Windows Defender SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** after verifying the SHA-256 hash.
 
 ### macOS (Apple Silicon / Intel)
-1. Download **`Deskbar-0.5.1-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS-macOS.txt`.
+1. Download **`Deskbar-0.5.2-macOS-arm64.dmg`** from [GitHub Releases](https://github.com/alexisfortini/deskbar/releases) and verify its checksum against `SHA256SUMS-macOS.txt`.
 2. Open the `.dmg`, drag **Deskbar.app** into **Applications**, and launch it. Deskbar runs as a menu-bar-only app (`LSUIElement=true`) with an adaptive light/dark template icon.
 3. **Gatekeeper note:** Local/CI builds without an Apple Developer ID are ad-hoc signed. If macOS blocks first launch, right-click **Deskbar.app → Open** (or run `xattr -dr com.apple.quarantine /Applications/Deskbar.app`) after verifying the SHA-256 hash.
 4. **Optional Homebrew helpers** (not required for core features):

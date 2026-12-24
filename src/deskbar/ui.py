@@ -321,8 +321,8 @@ class DeskbarWindow(QMainWindow):
     """Single compact Deskbar flyout with Controls, Performance, and Settings tabs."""
 
     PAGE_NAMES = ("Controls", "Performance", "Settings")
-    COMPACT_SIZE = (396, 512)
-    COMPACT_NO_LIGHTING_HEIGHT = 362
+    COMPACT_SIZE = (378, 490)
+    COMPACT_NO_LIGHTING_HEIGHT = 342
 
     def __init__(
         self,
@@ -367,9 +367,7 @@ class DeskbarWindow(QMainWindow):
         self._closing = False
         self._in_modal = False
         self._hiding_to_tray = False
-        self._suppress_auto_minimize = False
         self._was_minimized = False
-        self._auto_hidden_at = 0.0
         self._last_muted = False
         self._last_mic_muted: bool | None = None
         self._last_volume: int | None = None
@@ -470,11 +468,6 @@ class DeskbarWindow(QMainWindow):
         self._awake_timer.setInterval(15000)
         self._awake_timer.timeout.connect(self._check_awake_expiry)
 
-        self._auto_minimize_timer = QTimer(self)
-        self._auto_minimize_timer.setSingleShot(True)
-        self._auto_minimize_timer.setInterval(140)
-        self._auto_minimize_timer.timeout.connect(self._auto_minimize_if_inactive)
-
         self._version_reset_timer = QTimer(self)
         self._version_reset_timer.setSingleShot(True)
         self._version_reset_timer.setInterval(3500)
@@ -565,9 +558,9 @@ class DeskbarWindow(QMainWindow):
 
         self.window_bar = QWidget()
         self.window_bar.setObjectName("Page")
-        self.window_bar.setFixedHeight(44)
+        self.window_bar.setFixedHeight(40)
         bar = QHBoxLayout(self.window_bar)
-        bar.setContentsMargins(12, 0, 8, 0)
+        bar.setContentsMargins(10, 0, 8, 0)
         bar.setSpacing(8)
 
         _is_mac = sys.platform == "darwin"
@@ -650,7 +643,7 @@ class DeskbarWindow(QMainWindow):
 
         self._sync_lighting()
 
-    def _card(self, margins=(12, 8, 12, 10), spacing=6) -> tuple[QFrame, QVBoxLayout]:
+    def _card(self, margins=(11, 7, 11, 8), spacing=6) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame()
         card.setProperty("role", "card")
         clay = QVBoxLayout(card)
@@ -666,8 +659,8 @@ class DeskbarWindow(QMainWindow):
         self.controls_main_page = QWidget()
         self.controls_main_page.setObjectName("Page")
         lay = QVBoxLayout(self.controls_main_page)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(10)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(8)
 
         # 1. Display card
         disp_card, disp_lay = self._card()
@@ -756,7 +749,7 @@ class DeskbarWindow(QMainWindow):
             tip="Adjust individual monitors",
         )
         apply_tabular_figures(self.brightness_label)
-        self.brightness_label.setFixedHeight(22)
+        self.brightness_label.setFixedHeight(21)
         self.brightness_label.setEnabled(False)
         disp_slider_row.addWidget(self.brightness_label)
 
@@ -767,7 +760,7 @@ class DeskbarWindow(QMainWindow):
             tip="Change Windows display scaling",
         )
         apply_tabular_figures(self.btn_display_scale)
-        self.btn_display_scale.setFixedHeight(22)
+        self.btn_display_scale.setFixedHeight(21)
         self.btn_display_scale.setIconSize(QSize(10, 10))
         self.btn_display_scale.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.btn_display_scale.setAccessibleName("Display scaling")
@@ -842,7 +835,7 @@ class DeskbarWindow(QMainWindow):
         audio_head.addWidget(self.volume_label)
 
         self.btn_mute = self._button("", lambda checked=False: self._mute(checked), checkable=True, role="iconGhost", tip="Toggle mute")
-        self.btn_mute.setFixedSize(20, 22)
+        self.btn_mute.setFixedSize(22, 22)
         self.btn_mute.setIconSize(QSize(13, 13))
         self.btn_mute.setAccessibleName("Mute")
         audio_head.addWidget(self.btn_mute)
@@ -886,7 +879,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(audio_card)
 
         # 3. Lighting card
-        self.lighting_section, light_lay = self._card(margins=(12, 8, 12, 8), spacing=6)
+        self.lighting_section, light_lay = self._card(margins=(11, 7, 11, 7), spacing=5)
 
         light_head = QHBoxLayout()
         light_head.setSpacing(8)
@@ -923,7 +916,7 @@ class DeskbarWindow(QMainWindow):
                 tip = f"Apply {preset.name}"
             button = PresetTile(tip=tip, dark=True, accent=self._accent)
             button.clicked.connect(lambda checked=False, n=i: self._preset(n))
-            button.setFixedHeight(32)
+            button.setFixedHeight(30)
             button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             button.customContextMenuRequested.connect(lambda pos, b=button: self._lighting_color_menu(b, pos))
             inner = QHBoxLayout(button)
@@ -1015,8 +1008,8 @@ class DeskbarWindow(QMainWindow):
         self.app_mixer_page = QWidget()
         self.app_mixer_page.setObjectName("Page")
         mixer_page_lay = QVBoxLayout(self.app_mixer_page)
-        mixer_page_lay.setContentsMargins(12, 10, 12, 10)
-        mixer_page_lay.setSpacing(10)
+        mixer_page_lay.setContentsMargins(10, 8, 10, 8)
+        mixer_page_lay.setSpacing(8)
 
         mixer_head = QHBoxLayout()
         mixer_head.setSpacing(8)
@@ -1030,7 +1023,7 @@ class DeskbarWindow(QMainWindow):
         mixer_head.addWidget(self.mixer_output_label)
         mixer_page_lay.addLayout(mixer_head)
 
-        master_card, master_lay = self._card(margins=(12, 8, 12, 10), spacing=6)
+        master_card, master_lay = self._card(margins=(11, 7, 11, 8), spacing=6)
         master_head = QHBoxLayout()
         master_head.setSpacing(6)
         master_head.addWidget(label("Master", "rowTitle"))
@@ -1038,7 +1031,7 @@ class DeskbarWindow(QMainWindow):
         self.mixer_master_value = label("—", "value")
         master_head.addWidget(self.mixer_master_value)
         self.btn_mixer_master_mute = self._button("", lambda checked=False: self._mute(checked), checkable=True, role="iconGhost", tip="Toggle mute")
-        self.btn_mixer_master_mute.setFixedSize(20, 22)
+        self.btn_mixer_master_mute.setFixedSize(22, 22)
         self.btn_mixer_master_mute.setIconSize(QSize(13, 13))
         self.btn_mixer_master_mute.setAccessibleName("Mute master volume")
         master_head.addWidget(self.btn_mixer_master_mute)
@@ -1059,7 +1052,7 @@ class DeskbarWindow(QMainWindow):
         master_lay.addWidget(self.slider_mixer_master)
         mixer_page_lay.addWidget(master_card)
 
-        self.app_mixer_container, apps_card_lay = self._card(margins=(12, 8, 12, 10), spacing=0)
+        self.app_mixer_container, apps_card_lay = self._card(margins=(11, 7, 11, 8), spacing=0)
         self.app_mixer_layout = QVBoxLayout()
         self.app_mixer_layout.setContentsMargins(0, 0, 0, 0)
         self.app_mixer_layout.setSpacing(6)
@@ -1075,8 +1068,8 @@ class DeskbarWindow(QMainWindow):
         self.displays_page = QWidget()
         self.displays_page.setObjectName("Page")
         disp_sub_lay = QVBoxLayout(self.displays_page)
-        disp_sub_lay.setContentsMargins(12, 10, 12, 10)
-        disp_sub_lay.setSpacing(10)
+        disp_sub_lay.setContentsMargins(10, 8, 10, 8)
+        disp_sub_lay.setSpacing(8)
 
         disp_sub_head = QHBoxLayout()
         disp_sub_head.setSpacing(8)
@@ -1090,7 +1083,7 @@ class DeskbarWindow(QMainWindow):
         disp_sub_head.addWidget(self.displays_count_label)
         disp_sub_lay.addLayout(disp_sub_head)
 
-        all_disp_card, all_disp_lay = self._card(margins=(12, 8, 12, 10), spacing=6)
+        all_disp_card, all_disp_lay = self._card(margins=(11, 7, 11, 8), spacing=6)
         all_disp_head = QHBoxLayout()
         all_disp_head.setSpacing(6)
         all_disp_head.addWidget(label("All displays", "rowTitle"))
@@ -1106,7 +1099,7 @@ class DeskbarWindow(QMainWindow):
         all_disp_lay.addWidget(self.slider_displays_master)
         disp_sub_lay.addWidget(all_disp_card)
 
-        self.monitors_container, mons_card_lay = self._card(margins=(12, 8, 12, 10), spacing=0)
+        self.monitors_container, mons_card_lay = self._card(margins=(11, 7, 11, 8), spacing=0)
         self.monitors_layout = QVBoxLayout()
         self.monitors_layout.setContentsMargins(0, 0, 0, 0)
         self.monitors_layout.setSpacing(7)
@@ -1129,11 +1122,11 @@ class DeskbarWindow(QMainWindow):
         self.perf_main_page = QWidget()
         self.perf_main_page.setObjectName("Page")
         lay = QVBoxLayout(self.perf_main_page)
-        lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(7)
+        lay.setContentsMargins(10, 7, 10, 7)
+        lay.setSpacing(6)
 
         # Compute card (Power Mode header + CPU/GPU bento mini-cards + Memory + optional Cooling strip)
-        compute_card, compute_lay = self._card(margins=(12, 6, 12, 6), spacing=4)
+        compute_card, compute_lay = self._card(margins=(11, 6, 11, 6), spacing=4)
         compute_head = QHBoxLayout()
         compute_head.setSpacing(6)
         compute_head.addWidget(label("Compute", "section"))
@@ -1249,7 +1242,7 @@ class DeskbarWindow(QMainWindow):
         self.cooling_row.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cooling_row.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.cooling_row.setFlat(True)
-        self.cooling_row.setFixedHeight(self._row_height(20))
+        self.cooling_row.setFixedHeight(self._row_height(22, extra_px=6))
         self.cooling_row.setAccessibleName("Cooling sensors (read-only)")
         self.cooling_row.clicked.connect(lambda: self._set_perf_subview("cooling"))
         cool_lay = QHBoxLayout(self.cooling_row)
@@ -1268,7 +1261,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(compute_card)
 
         # Storage card
-        storage_card, storage_lay = self._card(margins=(12, 6, 12, 6), spacing=3)
+        storage_card, storage_lay = self._card(margins=(11, 6, 11, 6), spacing=3)
         storage_lay.addWidget(label("Storage", "section"))
         self.drives_container = QWidget()
         self.drives_container.setObjectName("Page")
@@ -1279,7 +1272,7 @@ class DeskbarWindow(QMainWindow):
         for i in range(2):
             ph = QWidget()
             ph.setObjectName("Page")
-            ph.setFixedHeight(self._row_height(26))
+            ph.setFixedHeight(self._row_height(28, extra_px=11))
             pv = QVBoxLayout(ph)
             pv.setContentsMargins(0, 1, 0, 1)
             pv.setSpacing(2)
@@ -1294,7 +1287,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(storage_card)
 
         # Sync card
-        self.sync_section, sync_lay = self._card(margins=(12, 6, 12, 6), spacing=3)
+        self.sync_section, sync_lay = self._card(margins=(11, 6, 11, 6), spacing=3)
         self.sync_section.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.sync_section.customContextMenuRequested.connect(self._sync_section_menu)
         sync_lay.addWidget(label("Sync", "section"))
@@ -1313,8 +1306,8 @@ class DeskbarWindow(QMainWindow):
         self.perf_cooling_page = QWidget()
         self.perf_cooling_page.setObjectName("Page")
         cool_sub_lay = QVBoxLayout(self.perf_cooling_page)
-        cool_sub_lay.setContentsMargins(12, 8, 12, 8)
-        cool_sub_lay.setSpacing(8)
+        cool_sub_lay.setContentsMargins(10, 7, 10, 7)
+        cool_sub_lay.setSpacing(7)
 
         cool_sub_head = QHBoxLayout()
         cool_sub_head.setSpacing(8)
@@ -1332,7 +1325,7 @@ class DeskbarWindow(QMainWindow):
         cool_sub_head.addWidget(label("Read-only", "muted"))
         cool_sub_lay.addLayout(cool_sub_head)
 
-        self.cooling_liquid_card, liquid_lay = self._card(margins=(12, 8, 12, 9), spacing=5)
+        self.cooling_liquid_card, liquid_lay = self._card(margins=(11, 7, 11, 8), spacing=4)
         liquid_lay.addWidget(label("Liquid Loop", "section"))
         self.cooling_liquid_layout = QVBoxLayout()
         self.cooling_liquid_layout.setContentsMargins(0, 0, 0, 0)
@@ -1341,7 +1334,7 @@ class DeskbarWindow(QMainWindow):
         self.cooling_liquid_card.hide()
         cool_sub_lay.addWidget(self.cooling_liquid_card)
 
-        self.cooling_fans_card, fans_lay = self._card(margins=(12, 8, 12, 9), spacing=5)
+        self.cooling_fans_card, fans_lay = self._card(margins=(11, 7, 11, 8), spacing=4)
         fans_lay.addWidget(label("Fans", "section"))
         self.cooling_fans_layout = QVBoxLayout()
         self.cooling_fans_layout.setContentsMargins(0, 0, 0, 0)
@@ -1373,10 +1366,10 @@ class DeskbarWindow(QMainWindow):
         self.perf_cooling_page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
 
     def _build_settings(self):
-        lay = self._scroll_page(margins=(12, 7, 12, 7), spacing=6)
+        lay = self._scroll_page(margins=(10, 6, 10, 6), spacing=5)
 
         # General card
-        gen_card, gen_lay = self._card(margins=(12, 6, 12, 6), spacing=0)
+        gen_card, gen_lay = self._card(margins=(11, 5, 11, 5), spacing=0)
         gen_lay.addWidget(label("General", "section"))
 
         is_mac = sys.platform == "darwin"
@@ -1400,9 +1393,9 @@ class DeskbarWindow(QMainWindow):
         self.btn_pin = ToggleSwitch(accent=self._accent)
         self.btn_pin.setChecked(bool(self.config.window_pinned))
         self.btn_pin.setAccessibleName("Keep window on top")
-        self.btn_pin.setToolTip("Keep Deskbar open when clicking outside")
+        self.btn_pin.setToolTip("Keep Deskbar above other windows")
         self.btn_pin.clicked.connect(self._toggle_pin)
-        gen_lay.addWidget(self._setting_row("Keep window on top", "Stay open when clicking outside", self.btn_pin, divider=not is_mac))
+        gen_lay.addWidget(self._setting_row("Keep window on top", "Stay above other windows", self.btn_pin, divider=not is_mac))
 
         shortcut_ctrl = QWidget()
         shortcut_ctrl.setObjectName("Page")
@@ -1426,7 +1419,7 @@ class DeskbarWindow(QMainWindow):
         gen_lay.addWidget(self.hotkey_row)
 
         accent_row = QHBoxLayout()
-        accent_row.setContentsMargins(0, 2, 0, 0)
+        accent_row.setContentsMargins(0, 1, 0, 0)
         accent_row.setSpacing(12)
         accent_row.addWidget(label("Accent", "rowTitle"))
         accent_row.addStretch()
@@ -1437,7 +1430,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(gen_card)
 
         # Wallpaper card (2x3 shader presets + Live toggle + Sync with Lighting)
-        wall_card, wall_lay = self._card(margins=(12, 6, 12, 7), spacing=5)
+        wall_card, wall_lay = self._card(margins=(11, 5, 11, 6), spacing=4)
         wall_head = QHBoxLayout()
         wall_head.setSpacing(5)
         wall_head.addWidget(label("Wallpaper", "section"))
@@ -1480,7 +1473,7 @@ class DeskbarWindow(QMainWindow):
         self.wallpaper_buttons = []
         for idx, (slug, title, _eff) in enumerate(WALLPAPER_PRESETS):
             w_btn = WallpaperTile(title, slug, dark=True, accent=self._accent)
-            w_btn.setFixedHeight(30)
+            w_btn.setFixedHeight(28)
             w_btn.clicked.connect(lambda checked=False, s=slug: self._wallpaper(s))
             self.wallpaper_buttons.append(w_btn)
             wall_grid.addWidget(w_btn, idx // 3, idx % 3)
@@ -1489,7 +1482,7 @@ class DeskbarWindow(QMainWindow):
         lay.addWidget(wall_card)
 
         # Lighting apps card
-        self.lighting_apps_section, app_lay = self._card(margins=(12, 6, 12, 6), spacing=0)
+        self.lighting_apps_section, app_lay = self._card(margins=(11, 5, 11, 5), spacing=0)
         app_head = QHBoxLayout()
         app_head.setSpacing(8)
         app_head.addWidget(label("Lighting apps", "section"))
@@ -1986,7 +1979,7 @@ class DeskbarWindow(QMainWindow):
         row_widget = QFrame()
         row_widget.setProperty("role", "settingRowDivided" if divider else "settingRow")
         row = QHBoxLayout(row_widget)
-        row.setContentsMargins(0, 1, 0, 2 if divider else 0)
+        row.setContentsMargins(0, 0, 0, 1 if divider else 0)
         row.setSpacing(12)
         col = QVBoxLayout()
         col.setSpacing(0)
@@ -2040,7 +2033,7 @@ class DeskbarWindow(QMainWindow):
             self._dismiss_onboarding()
             if not self.isVisible():
                 self.position_near_tray()
-            self.toggle_hud(animate=False)
+            self.toggle_hud(animate=False, raise_if_unfocused=True)
 
     def _ensure_startup_hooks(self):
         if self.preview or self._closing or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
@@ -2133,40 +2126,6 @@ class DeskbarWindow(QMainWindow):
         self._wts_registered = False
         self._native_hooks_hwnd = None
 
-    def _foreground_is_taskbar(self) -> bool:
-        if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
-            return False
-        try:
-            user32 = ctypes.windll.user32
-            fg = user32.GetForegroundWindow()
-            if not fg:
-                return False
-            buf = ctypes.create_unicode_buffer(128)
-            if not user32.GetClassNameW(fg, buf, 128):
-                return False
-            return buf.value in {
-                "Shell_TrayWnd",
-                "Shell_SecondaryTrayWnd",
-                "NotifyIconOverflowWindow",
-                "TopLevelWindowForOverflowXamlIsland",
-            }
-        except Exception:
-            return False
-
-    def _should_auto_minimize(self) -> bool:
-        return (
-            not self.preview
-            and not self._hiding_to_tray
-            and not self._suppress_auto_minimize
-            and not self.config.window_pinned
-            and self.isVisible()
-            and not self.isMinimized()
-            and not self.isActiveWindow()
-            and not self._in_modal
-            and QApplication.activePopupWidget() is None
-            and QApplication.activeModalWidget() is None
-        )
-
     def setVisible(self, visible: bool):
         if not visible:
             self._hiding_to_tray = True
@@ -2175,11 +2134,6 @@ class DeskbarWindow(QMainWindow):
         finally:
             if not visible:
                 self._hiding_to_tray = False
-
-    def _auto_minimize_if_inactive(self):
-        if self._should_auto_minimize():
-            self._auto_hidden_at = time.monotonic()
-            self.showMinimized()
 
     def _warm_background_tabs(self):
         if self._closing or self.preview:
@@ -2219,7 +2173,6 @@ class DeskbarWindow(QMainWindow):
 
     def hideEvent(self, event):
         super().hideEvent(event)
-        self._auto_minimize_timer.stop()
         self._close_command_palette()
         self._sync_timers()
 
@@ -2227,12 +2180,10 @@ class DeskbarWindow(QMainWindow):
         super().changeEvent(event)
         if self._closing:
             return
-        et = event.type()
-        if et == QEvent.Type.WindowStateChange:
+        if event.type() == QEvent.Type.WindowStateChange:
             self._sync_timers()
             is_min = self.isMinimized()
             if is_min:
-                self._auto_minimize_timer.stop()
                 self._close_command_palette()
             elif self._was_minimized and self.isVisible():
                 self.tab_bar.set_active_index(self.stack.currentIndex(), animate=False)
@@ -2241,15 +2192,6 @@ class DeskbarWindow(QMainWindow):
                 self._poll_performance()
                 self._poll_startup()
             self._was_minimized = is_min
-        elif et == QEvent.Type.ActivationChange:
-            if self.isActiveWindow():
-                self._auto_minimize_timer.stop()
-            elif self._should_auto_minimize():
-                if self._foreground_is_taskbar():
-                    self._auto_minimize_timer.start()
-                else:
-                    self._auto_hidden_at = time.monotonic()
-                    self.showMinimized()
 
     def nativeEvent(self, event_type, message):
         if sys.platform == "win32" and event_type in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
@@ -2260,7 +2202,7 @@ class DeskbarWindow(QMainWindow):
                 self._queue_backdrop()
             elif msg == _WM_HOTKEY and native.wParam == _HOTKEY_ID and not self._closing:
                 self._dismiss_onboarding()
-                self.toggle_hud(animate=False)
+                self.toggle_hud(animate=False, raise_if_unfocused=True)
                 return True, 0
             elif msg == _WM_POWERBROADCAST and not self.preview and not self._closing:
                 if native.wParam == _PBT_APMSUSPEND:
@@ -3736,7 +3678,7 @@ class DeskbarWindow(QMainWindow):
             for idx, s in enumerate(items):
                 row_w = QWidget()
                 row_w.setObjectName("Page")
-                row_w.setFixedHeight(self._row_height(22))
+                row_w.setFixedHeight(self._row_height(22, extra_px=6))
                 rl = QHBoxLayout(row_w)
                 rl.setContentsMargins(0, 0, 0, 0)
                 rl.setSpacing(8)
@@ -3950,7 +3892,7 @@ class DeskbarWindow(QMainWindow):
                 bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                 vbox.addLayout(top)
                 vbox.addWidget(bar)
-                row_btn.setFixedHeight(self._row_height(26))
+                row_btn.setFixedHeight(self._row_height(28, extra_px=11))
                 row_btn.clicked.connect(
                     lambda checked=False, btn=row_btn: self._open_drive(btn.property("driveLetter") or "")
                 )
@@ -5555,59 +5497,55 @@ class DeskbarWindow(QMainWindow):
             self.tray.show()
 
     def _show_hud(self, page=None, *, animate=True):
-        self._suppress_auto_minimize = True
-        try:
-            if self._exit_anim is not None:
-                self._exit_anim.stop()
-                self._exit_anim = None
-            was_hidden = not self.isVisible()
-            if self._entrance_anim is not None:
-                self._entrance_anim.stop()
-                self._entrance_anim = None
-            if was_hidden and not self.isMinimized():
-                target_pos = QPoint(self._resting_pos or self.pos())
-                self._resting_pos = target_pos
-                if animate and not self.preview and animations_enabled():
-                    start_opacity = self.windowOpacity() if self.windowOpacity() < 0.99 else 0.0
-                    start_pos = QPoint(target_pos.x(), target_pos.y() + 6)
-                    self.setWindowOpacity(start_opacity)
-                    self.move(start_pos)
-                    self.showNormal()
-                    opacity_anim = QPropertyAnimation(self, b"windowOpacity", self)
-                    opacity_anim.setDuration(140)
-                    opacity_anim.setStartValue(start_opacity)
-                    opacity_anim.setEndValue(1.0)
-                    opacity_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-                    pos_anim = QPropertyAnimation(self, b"pos", self)
-                    pos_anim.setDuration(150)
-                    pos_anim.setStartValue(start_pos)
-                    pos_anim.setEndValue(target_pos)
-                    pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-                    group = QParallelAnimationGroup(self)
-                    group.addAnimation(opacity_anim)
-                    group.addAnimation(pos_anim)
-                    self._entrance_anim = group
-                    group.start()
-                else:
-                    self.setWindowOpacity(1.0)
-                    self.move(target_pos)
-                    self.showNormal()
-                    if sys.platform == "darwin":
-                        self.move(target_pos)
+        if self._exit_anim is not None:
+            self._exit_anim.stop()
+            self._exit_anim = None
+        was_hidden = not self.isVisible()
+        if self._entrance_anim is not None:
+            self._entrance_anim.stop()
+            self._entrance_anim = None
+        if was_hidden and not self.isMinimized():
+            target_pos = QPoint(self._resting_pos or self.pos())
+            self._resting_pos = target_pos
+            if animate and not self.preview and animations_enabled():
+                start_opacity = self.windowOpacity() if self.windowOpacity() < 0.99 else 0.0
+                start_pos = QPoint(target_pos.x(), target_pos.y() + 6)
+                self.setWindowOpacity(start_opacity)
+                self.move(start_pos)
+                self.showNormal()
+                opacity_anim = QPropertyAnimation(self, b"windowOpacity", self)
+                opacity_anim.setDuration(140)
+                opacity_anim.setStartValue(start_opacity)
+                opacity_anim.setEndValue(1.0)
+                opacity_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                pos_anim = QPropertyAnimation(self, b"pos", self)
+                pos_anim.setDuration(150)
+                pos_anim.setStartValue(start_pos)
+                pos_anim.setEndValue(target_pos)
+                pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+                group = QParallelAnimationGroup(self)
+                group.addAnimation(opacity_anim)
+                group.addAnimation(pos_anim)
+                self._entrance_anim = group
+                group.start()
             else:
                 self.setWindowOpacity(1.0)
-                if self._resting_pos is not None:
-                    self.move(self._resting_pos)
+                self.move(target_pos)
                 self.showNormal()
+                if sys.platform == "darwin":
+                    self.move(target_pos)
+        else:
+            self.setWindowOpacity(1.0)
+            if self._resting_pos is not None:
+                self.move(self._resting_pos)
+            self.showNormal()
 
-            if page is not None:
-                self._open_page(page)
-            else:
-                self.tab_bar.set_active_index(self.stack.currentIndex(), animate=False)
-            self.raise_()
-            self.activateWindow()
-        finally:
-            self._suppress_auto_minimize = False
+        if page is not None:
+            self._open_page(page)
+        else:
+            self.tab_bar.set_active_index(self.stack.currentIndex(), animate=False)
+        self.raise_()
+        self.activateWindow()
         if not self.preview and self.rgb_engine.rgb_enabled:
             self.rgb_engine.nudge_sync()
         self._sync_timers()
@@ -5657,11 +5595,12 @@ class DeskbarWindow(QMainWindow):
         self._exit_anim = group
         group.start()
 
-    def toggle_hud(self, *, animate=True):
+    def toggle_hud(self, *, animate=True, raise_if_unfocused=False):
         if self.isVisible() and not self.isMinimized():
-            self.showMinimized()
-        elif (time.monotonic() - self._auto_hidden_at) < 0.30:
-            return
+            if raise_if_unfocused and not self.isActiveWindow():
+                self._show_hud(animate=False)
+            else:
+                self.showMinimized()
         else:
             if not self.isVisible():
                 self.position_near_tray()
@@ -5735,7 +5674,6 @@ class DeskbarWindow(QMainWindow):
             self._network_timer,
             self._perf_timer,
             self._awake_timer,
-            self._auto_minimize_timer,
             self._idle_trim_timer,
             self._version_reset_timer,
             self._save_timer,

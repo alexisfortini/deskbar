@@ -87,18 +87,20 @@ ACCENT_PRESETS: dict[str, dict[str, dict[str, str]]] = {
 LIGHT_TOKENS = {
     "bg": "#EBEEF3",
     "card": "#FFFFFF",
-    "card_border": "rgba(17, 24, 39, 0.09)",
-    "card_border_top": "rgba(255, 255, 255, 0.95)",
+    "card_border": "rgba(17, 24, 39, 0.065)",
+    "card_border_top": "rgba(255, 255, 255, 0.92)",
     "subtle": "#E8ECF2",
     "hover": "#DFE4EC",
     "pressed": "#D3DAE6",
     "elevated": "#FFFFFF",
     "bento": "#F5F7FA",
-    "pill_bg": "rgba(17, 24, 39, 0.045)",
-    "pill_border": "rgba(17, 24, 39, 0.09)",
+    "pill_bg": "rgba(17, 24, 39, 0.042)",
+    "pill_border": "transparent",
+    "pill_hover_border": "rgba(17, 24, 39, 0.11)",
+    "trough": "rgba(17, 24, 39, 0.048)",
     "border": "rgba(17, 24, 39, 0.09)",
     "border_top": "rgba(255, 255, 255, 0.90)",
-    "border_hairline": "#E2E6EE",
+    "border_hairline": "rgba(17, 24, 39, 0.065)",
     "border_elevated": "rgba(17, 24, 39, 0.15)",
     "scrim": "rgba(17, 24, 39, 0.22)",
     "toast_bg": "#FFFFFF",
@@ -125,18 +127,20 @@ LIGHT_TOKENS = {
 DARK_TOKENS = {
     "bg": "#0B0D12",
     "card": "#13161E",
-    "card_border": "rgba(255, 255, 255, 0.065)",
-    "card_border_top": "rgba(255, 255, 255, 0.11)",
+    "card_border": "rgba(255, 255, 255, 0.048)",
+    "card_border_top": "rgba(255, 255, 255, 0.085)",
     "subtle": "#181C26",
     "hover": "#202532",
     "pressed": "#282E3D",
     "elevated": "#191D28",
     "bento": "#181C26",
-    "pill_bg": "rgba(255, 255, 255, 0.05)",
-    "pill_border": "rgba(255, 255, 255, 0.08)",
+    "pill_bg": "rgba(255, 255, 255, 0.048)",
+    "pill_border": "transparent",
+    "pill_hover_border": "rgba(255, 255, 255, 0.11)",
+    "trough": "rgba(255, 255, 255, 0.032)",
     "border": "rgba(255, 255, 255, 0.08)",
     "border_top": "rgba(255, 255, 255, 0.13)",
-    "border_hairline": "#232836",
+    "border_hairline": "rgba(255, 255, 255, 0.055)",
     "border_elevated": "rgba(255, 255, 255, 0.15)",
     "scrim": "rgba(0, 0, 0, 0.44)",
     "toast_bg": "#191D28",
@@ -183,6 +187,8 @@ def tokens(dark: bool = False, accent: str = "blue", high_contrast: bool = False
                     "card_border": "#FFFFFF",
                     "card_border_top": "#FFFFFF",
                     "pill_border": "#FFFFFF",
+                    "pill_hover_border": "#FFFFFF",
+                    "trough": "#111111",
                     "border_top": "#FFFFFF",
                     "border_hairline": "#FFFFFF",
                     "border_elevated": "#FFFFFF",
@@ -206,6 +212,8 @@ def tokens(dark: bool = False, accent: str = "blue", high_contrast: bool = False
                     "card_border": "#000000",
                     "card_border_top": "#000000",
                     "pill_border": "#000000",
+                    "pill_hover_border": "#000000",
+                    "trough": "#F3F4F6",
                     "border_top": "#000000",
                     "border_hairline": "#000000",
                     "border_elevated": "#000000",
@@ -413,23 +421,26 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QFrame#ToastBar, QFrame#OnboardingBar {{
             background: {t['elevated']};
             border: 1px solid {t['border_elevated']};
-            border-radius: 9px;
+            border-radius: 10px;
         }}
         QFrame[role="card"] {{
             background: {t['card']};
             border: 1px solid {t['card_border']};
             border-top: 1px solid {t['card_border_top']};
-            border-radius: 10px;
+            border-radius: 12px;
         }}
         QFrame[role="bentoTile"] {{
             background: {t['bento']};
-            border: 1px solid {t['border']};
-            border-radius: 8px;
+            border: 1px solid {t['card_border']};
+            border-radius: 9px;
         }}
         QFrame[role="pillGroup"] {{
             background: {t['pill_bg']};
             border: 1px solid {t['pill_border']};
             border-radius: 7px;
+        }}
+        QFrame[role="pillGroup"]:hover {{
+            border-color: {t['pill_hover_border']};
         }}
         QFrame[role="settingRow"] {{
             background: transparent;
@@ -467,7 +478,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QFrame#CommandPalette {{
             background: {t['elevated']};
             border: 1px solid {t['border_elevated']};
-            border-radius: 10px;
+            border-radius: 12px;
         }}
         QLineEdit#CommandInput {{
             background: transparent;
@@ -541,6 +552,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QPushButton[role="pillSegment"]:hover {{
             background: {t['hover']};
+            border-color: {t['pill_hover_border']};
             color: {t['text']};
         }}
         QPushButton[role="pillSegment"]:checked {{
@@ -609,8 +621,8 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             background: transparent;
         }}
         QPushButton[role="hotkeyPill"] {{
-            background: {t['subtle']};
-            border: 1px solid {t['border']};
+            background: {t['pill_bg']};
+            border: 1px solid {t['pill_border']};
             border-radius: 6px;
             padding: 3px 9px;
             font-size: 11px;
@@ -620,6 +632,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QPushButton[role="hotkeyPill"]:hover {{
             background: {t['hover']};
+            border-color: {t['pill_hover_border']};
             color: {t['text']};
         }}
         QPushButton[role="hotkeyPill"]:pressed {{
@@ -681,27 +694,31 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             color: {t['muted']};
         }}
         QPushButton[role="subtle"] {{
-            background: {t['subtle']};
-            border: 1px solid transparent;
+            background: {t['pill_bg']};
+            border: 1px solid {t['pill_border']};
             border-radius: 7px;
-            padding: 5px 10px;
+            padding: 4px 10px;
             font-size: 12px;
             font-weight: 500;
-            color: {t['text']};
+            color: {t['muted']};
         }}
         QPushButton[role="subtle"]:hover {{
             background: {t['hover']};
+            border-color: {t['pill_hover_border']};
+            color: {t['text']};
         }}
         QPushButton[role="subtle"]:pressed {{
             background: {t['pressed']};
+            border-color: {t['pill_hover_border']};
+            color: {t['text']};
         }}
         QPushButton[role="subtle"]:disabled {{
             background: {t['subtle']};
             color: {t['muted']};
         }}
         QPushButton[role="chipToggle"] {{
-            background: {t['subtle']};
-            border: 1px solid {t['border']};
+            background: {t['pill_bg']};
+            border: 1px solid {t['pill_border']};
             border-radius: 6px;
             padding: 0px 8px;
             font-size: 11px;
@@ -710,6 +727,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QPushButton[role="chipToggle"]:hover {{
             background: {t['hover']};
+            border-color: {t['pill_hover_border']};
             color: {t['text']};
         }}
         QPushButton[role="chipToggle"]:checked {{
@@ -902,6 +920,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         }}
         QPushButton[role="valuePill"]:hover {{
             background: {t['hover']};
+            border-color: {t['pill_hover_border']};
             color: {t['text']};
         }}
         QPushButton[role="valuePill"]:pressed {{
@@ -1001,8 +1020,8 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
         QComboBox {{
             background: {t['subtle']};
             border: 1px solid {t['card_border']};
-            border-radius: 8px;
-            padding: 5px 26px 5px 10px;
+            border-radius: 7px;
+            padding: 3px 24px 3px 9px;
             min-height: 18px;
             font-size: 12px;
             color: {t['text']};
@@ -1036,11 +1055,7 @@ def stylesheet(dark: bool = False, accent: str = "blue", high_contrast: bool = F
             padding: 2px 8px;
         }}
         QSlider {{
-            min-height: 20px;
             border: none;
-        }}
-        QSlider#LightingSlider, QSlider#AppMixerSlider {{
-            min-height: 18px;
         }}
         QSlider::groove:horizontal {{
             height: 4px;
